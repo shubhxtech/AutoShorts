@@ -183,7 +183,7 @@ export default function Faceless() {
                   <input type="range" min={20} max={90} step={5} value={f.seconds} onChange={(e) => set("seconds", Number(e.target.value))} className="w-full accent-[var(--brand)]" /></Field>
                 <Field label="Language">
                   <div className="flex w-fit rounded-xl border border-line p-0.5 text-sm">
-                    {["English", "Hindi"].map((l) => (
+                    {["English", "Hindi", "Thai"].map((l) => (
                       <button key={l} type="button" onClick={() => set("language", l)} className={`rounded-lg px-3 py-1.5 ${f.language === l ? "bg-hover text-ink" : "text-dim hover:text-ink"}`}>{l}</button>
                     ))}
                   </div>

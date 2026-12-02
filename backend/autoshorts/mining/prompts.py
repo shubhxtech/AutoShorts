@@ -91,6 +91,9 @@ def creative_prompt(lines: list[tuple[int, float, str]], title: str, niche: str,
         "hi": "Write hooks, titles and captions in natural Hinglish (Hindi written in Latin script, mixed with English) as Indian creators do.",
         "hinglish": "Write hooks, titles and captions in natural Hinglish (Hindi written in Latin script, mixed with English).",
         "hindi_devanagari": "Write hooks and titles in Hindi using Devanagari script (common English words like 'habit' may stay in English). Hashtags in English.",
+        "th": "Write hooks, titles and captions in natural spoken Thai in Thai script, the way Thai short-form creators write (casual, "
+              "punchy; common English words may stay in English). Thai has no spaces between words, only between phrases. "
+              "Emphasis words and emoji keys must be single words copied exactly from the transcript. Hashtags can be Thai or English.",
     }.get(language, f"Write in the same language as the transcript (language code: {language or 'en'}).")
     return (f"Episode: {title or 'untitled'}\nPage niche: {niche or 'general'}\n{lang_note}\n\n"
             f"Clip transcript (line number, seconds from clip start, text):\n{body}\n\n"

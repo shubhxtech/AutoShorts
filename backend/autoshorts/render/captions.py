@@ -12,11 +12,13 @@ Styles:
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
 import numpy as np
 
+from .. import thai
 from . import text as T
 from .edl import OutWord
 
@@ -81,22 +83,34 @@ def chunk_words(words: list[OutWord], style: CaptionStyle) -> list[Chunk]:
     chunks: list[Chunk] = []
     cur: list[int] = []
     chars = 0
-    limit = style.max_words * style.lines
+    # Thai words are short (about three letters) and run together without spaces, so a caption holds more of them,
+    # and the width counts letters that take space (vowel and tone marks don't).
+    is_thai = thai.looks_thai(w.text for w in words)
+    limit = math.ceil(style.max_words * style.lines * 1.5) if is_thai else style.max_words * style.lines
+    sep = 0 if is_thai else 1
+
+    def width(text: str) -> int:
+        return thai.visible_len(text) if is_thai else len(text)
+
+    def strands(text: str) -> bool:
+        # Don't strand "the"/"and"/"to" (or Thai ที่/และ/แต่) at the end of a chunk; move it to the next one.
+        return thai.is_weak_end(text) if is_thai else re.sub(r"[^\w']", "", text.lower()) in WEAK_END
+
     for i, w in enumerate(words):
         gap = w.start - words[i - 1].end if i else 0
-        n = len(w.text)
+        n = width(w.text)
         full = len(cur) >= limit or chars + n > style.max_chars * style.lines
-        if cur and (full or gap > 0.35 or re.search(r"[.!?…।]$", words[cur[-1]].text)
-                    or (len(cur) >= 2 and words[cur[-1]].text.endswith((",", ";", ":")))):
+        last = words[cur[-1]].text if cur else ""
+        if cur and (full or gap > 0.35 or re.search(r"[.!?…।]$", last)
+                    or (len(cur) >= 2 and (last.endswith((",", ";", ":")) or (is_thai and thai.ends_phrase(last))))):
             carry: list[int] = []
-            # Don't strand "the"/"and"/"to" at the end of a chunk; move it to the next one.
-            if full and len(cur) > 1 and re.sub(r"[^\w']", "", words[cur[-1]].text.lower()) in WEAK_END:
+            if full and len(cur) > 1 and strands(words[cur[-1]].text):
                 carry = [cur.pop()]
             chunks.append(Chunk(cur, words[cur[0]].start, words[cur[-1]].end))
             cur = carry
-            chars = sum(len(words[j].text) + 1 for j in cur)
+            chars = sum(width(words[j].text) + sep for j in cur)
         cur.append(i)
-        chars += n + 1
+        chars += n + sep
     if cur:
         chunks.append(Chunk(cur, words[cur[0]].start, words[cur[-1]].end))
     for a, b in zip(chunks, chunks[1:]):
@@ -116,6 +130,8 @@ class CaptionTrack:
         self.emphasis = emphasis
         self.W, self.H = frame_w, frame_h
         font = T.resolve_font(font_override, self.style.font, "AvenirNext-Heavy", "Arial-Black")
+        self.thai = thai.looks_thai(w.text for w in words)
+        size_scale = size_scale * (1.1 if self.thai else 1.0)       # Thai letters read smaller at the same point size
         self.tstyle = T.TextStyle(font=font, size=self.style.size * size_scale, stroke=self.style.stroke * size_scale,
                                   shadow=self.style.shadow, box_pad=(16, 4), box_radius=16,
                                   background=self.style.bg, background_pad=(22, 10), background_radius=16)
@@ -145,9 +161,9 @@ class CaptionTrack:
         scale = 1.0
         for _ in range(6):
             st = T.TextStyle(**{**style.__dict__, "size": style.size * scale})
-            lines = T.wrap(texts, st, self.safe_w)
+            lines = T.wrap(texts, st, self.safe_w, thai.needs_space)
             if len(lines) <= self.style.lines and all(
-                    T.measure(" ".join(texts[j] for j in ln), st) <= self.safe_w for ln in lines):
+                    T.measure(thai.join_words(texts[j] for j in ln), st) <= self.safe_w for ln in lines):
                 break
             scale *= 0.88
         spans: list[list[T.Span]] = []
@@ -173,7 +189,8 @@ class CaptionTrack:
                         box, color = WHITE, BLACK
                 if self.style.reveal and active is not None and i > active:
                     color = (color[0], color[1], color[2], 0)   # not spoken yet: keep the layout, hide the word
-                row.append(T.Span(texts[j] + (" " if k < len(ln) - 1 else ""), color, sc, box))
+                gap = " " if k < len(ln) - 1 and thai.needs_space(texts[j], texts[ln[k + 1]]) else ""
+                row.append(T.Span(texts[j] + gap, color, sc, box))
             spans.append(row)
         sprite = T.render(spans, st)
         self._cache[key] = sprite

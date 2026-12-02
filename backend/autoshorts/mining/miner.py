@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlmodel import select
 
-from .. import llm, logs, settings
+from .. import llm, logs, settings, thai
 from ..db import session
 from ..models import Moment, Source, Video
 from ..understand.signals import episode_keywords, norm_word
@@ -61,14 +61,24 @@ def _heuristic_scores(w: cand.Window) -> MomentScore:
 
 def _template_creative(sents: list[dict], w: cand.Window, keywords: list[str]) -> Creative:
     first = sents[w.s0]["text"]
-    words = first.split()
-    short = " ".join(words[:8]).rstrip(",.;:") + ("…" if len(words) > 8 else "")
+    is_thai = thai.has_thai(first)
+    words = thai.tokenize(first)
+    short = thai.join_words(words[:8]).rstrip(",.;:") + ("…" if len(words) > 8 else "")
     top = [k for k in keywords[:6]]
-    hooks = [Hook(text=short, style="bold_claim"), Hook(text="Nobody talks about this…", style="curiosity_gap"),
-             Hook(text="Wait for the end 👀", style="curiosity_gap"), Hook(text=f"The truth about {top[0]}" if top else "Listen to this", style="controversy")]
+    if is_thai:
+        hooks = [Hook(text=short, style="bold_claim"), Hook(text="ไม่มีใครพูดถึงเรื่องนี้…", style="curiosity_gap"),
+                 Hook(text="ดูให้จบ 👀", style="curiosity_gap"),
+                 Hook(text=f"ความจริงเกี่ยวกับ{top[0]}" if top else "ฟังให้ดี", style="controversy")]
+        caption = f"{short}\n\nคุณคิดยังไง? 👇"
+        tags = ["shorts", "พอดแคสต์"]
+    else:
+        hooks = [Hook(text=short, style="bold_claim"), Hook(text="Nobody talks about this…", style="curiosity_gap"),
+                 Hook(text="Wait for the end 👀", style="curiosity_gap"), Hook(text=f"The truth about {top[0]}" if top else "Listen to this", style="controversy")]
+        caption = f"{short}\n\nWhat do you think? 👇"
+        tags = ["shorts", "podcast"]
     strongest = max(range(w.s0, w.s1 + 1), key=lambda i: sents[i].get("peak", 0))
     return Creative(hooks=hooks, title=short, youtube_title=short[:80], youtube_description=first[:200], tags=top,
-                    instagram_caption=f"{short}\n\nWhat do you think? 👇", hashtags=[t.replace(" ", "") for t in top] + ["shorts", "podcast"],
+                    instagram_caption=caption, hashtags=[t.replace(" ", "") for t in top] + tags,
                     emphasis=top, emoji={}, punchline_line=strongest)
 
 
@@ -116,7 +126,7 @@ def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: f
     while i < len(sents):
         n, j = 0, i
         while j < len(sents) and n < window_words:
-            n += len(sents[j]["text"].split())
+            n += thai.word_count(sents[j]["text"])
             j += 1
         sections.append((i, j - 1))
         if j >= len(sents):
@@ -169,13 +179,14 @@ def snap_to_sentences(sents: list[dict], lo: int, hi: int) -> tuple[int, int]:
         return first.islower() or word in HINDI_CONTINUATION
 
     while lo > 0 and not sents[lo - 1]["text"].rstrip().endswith(TERMINAL) and continues(sents[lo]["text"]) \
-            and sents[hi]["e"] - sents[lo - 1]["s"] < 95:
+            and not thai.has_thai(sents[lo]["text"]) and sents[hi]["e"] - sents[lo - 1]["s"] < 95:
         lo -= 1
     while lo > 0 and sents[lo]["text"].strip().split(" ")[0].strip(",") in HINDI_CONTINUATION \
             and sents[hi]["e"] - sents[lo - 1]["s"] < 95:
         lo -= 1
+    # Thai sentences carry no end punctuation (they come from the restored transcript), so none of them is a fragment.
     while hi + 1 < len(sents) and not sents[hi]["text"].rstrip().endswith(TERMINAL) \
-            and sents[hi + 1]["e"] - sents[lo]["s"] < 95:
+            and not thai.has_thai(sents[hi]["text"]) and sents[hi + 1]["e"] - sents[lo]["s"] < 95:
         hi += 1
     return lo, hi
 

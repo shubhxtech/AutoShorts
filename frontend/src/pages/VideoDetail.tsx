@@ -53,7 +53,7 @@ export default function VideoDetail() {
           <p className="text-dim">Re-runs clip finding and editing with the latest engine. Unposted clips from this video are replaced; the download is kept.</p>
           <Field label="Spoken language" hint="Fix a wrong detection (e.g. Hindi heard as Urdu). Changing it re-transcribes the video.">
             <select className="input" value={lang} onChange={(e) => setLang(e.target.value)}>
-              <option value="">Keep ({v.language || "auto"})</option><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Detect again</option>
+              <option value="">Keep ({v.language || "auto"})</option><option value="hi">Hindi</option><option value="th">Thai</option><option value="en">English</option><option value="auto">Detect again</option>
             </select></Field>
           <Field label="Hindi captions written in">
             <select className="input" value={script} onChange={(e) => setScript(e.target.value)}>

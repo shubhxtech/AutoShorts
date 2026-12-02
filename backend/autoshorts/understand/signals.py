@@ -14,11 +14,14 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import thai
 from ..media import load_wav_mono
 
 HOP_S = 0.1
 
 STOPWORDS = set(["a", "an", "the", "and", "or", "but", "so", "if", "then", "than", "that", "this", "these", "those", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does", "did", "done", "have", "has", "had", "having", "i", "me", "my", "mine", "we", "us", "our", "you", "your", "yours", "he", "him", "his", "she", "her", "hers", "it", "its", "they", "them", "their", "what", "which", "who", "whom", "whose", "where", "when", "why", "how", "all", "any", "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor", "not", "only", "own", "same", "too", "very", "can", "will", "just", "should", "now", "of", "in", "on", "at", "by", "for", "with", "about", "against", "between", "into", "through", "during", "before", "after", "above", "below", "to", "from", "up", "down", "out", "off", "over", "under", "again", "further", "once", "here", "there", "also", "yeah", "yes", "okay", "ok", "like", "um", "uh", "gonna", "wanna", "kind", "sort", "really", "actually", "basically", "literally", "right", "know", "mean", "thing", "things", "get", "got", "going", "go", "one", "two", "lot", "little", "bit", "something", "anything", "everything", "stuff", "way"])
+
+STOPWORDS |= thai.STOPWORDS
 
 # Words that tend to open or carry high-retention moments.
 TRIGGERS = {
@@ -42,7 +45,8 @@ LAUGH_MARKERS = re.compile(r"\b(ha(ha)+|lol|laughs?|laughter|haha)\b|\[laugh|\(l
 
 
 def norm_word(w: str) -> str:
-    return re.sub(r"[^\w\u0900-\u097F']+", "", w.lower())
+    # The Thai block is kept explicitly: \w would strip Thai vowel and tone marks.
+    return re.sub(r"[^\w\u0900-\u097F\u0E00-\u0E7F']+", "", w.lower())
 
 
 def energy_curve(audio: np.ndarray, sr: int, hop_s: float = HOP_S) -> np.ndarray:
@@ -55,7 +59,7 @@ def energy_curve(audio: np.ndarray, sr: int, hop_s: float = HOP_S) -> np.ndarray
 
 def laughter_times(audio: np.ndarray, sr: int, words: list[dict], energy_db: np.ndarray) -> list[float]:
     """Laughs: transcript markers plus loud, noisy bursts between words."""
-    times = [w["s"] for w in words if LAUGH_MARKERS.search(w["w"])]
+    times = [w["s"] for w in words if LAUGH_MARKERS.search(w["w"]) or thai.LAUGH.search(w["w"])]
     if not len(energy_db):
         return times
     speech = np.zeros(len(energy_db), dtype=bool)
@@ -125,6 +129,7 @@ def build_timeline(wav_path: str | Path, transcript: dict, out_path: str | Path)
     base, spread = (float(np.median(speech_energy)), float(np.std(speech_energy) + 1e-6)) if len(speech_energy) else (0, 1)
     laughs = laughter_times(audio, sr, words, energy)
     keywords = set(episode_keywords(words))
+    is_thai = thai.looks_thai(w["w"] for w in words)
 
     for i, sent in enumerate(sentences):
         ws = words[sent["w0"]:sent["w1"]]
@@ -137,13 +142,18 @@ def build_timeline(wav_path: str | Path, transcript: dict, out_path: str | Path)
         sent["energy"] = round(float((seg.mean() - base) / spread) if len(seg) else 0, 2)
         sent["peak"] = round(float((seg.max() - base) / spread) if len(seg) else 0, 2)
         sent["laughs"] = sum(1 for t in laughs if sent["s"] - 0.5 <= t <= sent["e"] + 1.5)
-        sent["question"] = sent["text"].rstrip().endswith("?")
+        sent["question"] = sent["text"].rstrip().endswith("?") or (is_thai and thai.is_question(sent["text"]))
         sent["exclaim"] = "!" in sent["text"]
         sent["triggers"] = sum(1 for t in tokens if t in TRIGGERS)
         sent["emotion"] = sum(1 for t in tokens if t in EMOTION) + sum(1 for t in tokens if t in INTENSIFIERS) * 0.5
+        if is_thai:
+            # Thai sentences are matched as text: the words aren't separated, so token equality would miss compounds.
+            sent["triggers"] += thai.count_terms(sent["text"], thai.TRIGGERS)
+            sent["emotion"] += thai.count_terms(sent["text"], thai.EMOTION) + 0.5 * thai.count_terms(
+                sent["text"], thai.INTENSIFIERS)
         sent["keywords"] = sum(1 for t in tokens if t in keywords)
         sent["numbers"] = sum(1 for w in ws if re.search(r"\d", w["w"]))
-        sent["weak_open"] = bool(tokens) and tokens[0] in WEAK_OPENERS
+        sent["weak_open"] = bool(tokens) and (tokens[0] in WEAK_OPENERS or (is_thai and tokens[0] in thai.WEAK_OPENERS))
         sent["conf"] = round(float(np.mean([w["p"] for w in ws])) if ws else 0, 3)
         nxt = sentences[i + 1]["s"] if i + 1 < len(sentences) else sent["e"]
         sent["gap_after"] = round(max(0.0, nxt - sent["e"]), 2)

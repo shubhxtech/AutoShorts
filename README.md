@@ -40,7 +40,7 @@ Paste a link to a podcast or long video you have the rights to. AutoShorts finds
 - Finds complete moments (a hook question *and* its full answer), not random 30-second slices
 - Follows whoever is speaking, with split-screen for two-person shots
 - Animated captions, hook title on frame one, punch-ins on stressed words, jump cuts that remove dead air
-- English and Hindi (Devanagari), including Hinglish
+- English, Hindi (Devanagari, incl. Hinglish) and Thai (word segmentation, spaceless captions, Thai fonts, Thai voice-over via MMS-TTS; word-level alignment is English-only)
 
 </td>
 <td width="50%">

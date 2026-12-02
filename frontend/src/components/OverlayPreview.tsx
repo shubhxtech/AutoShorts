@@ -253,25 +253,30 @@ function textWidth(text: string, font: string) {
 
 /** Mirrors overlays.py balanced_lines: fewest lines that fit, widths as even as possible. */
 export function balancedLines(text: string, font: string, maxW: number, maxLines = 3): string[] {
-  const words = text.trim().replace(/\.$/, "").split(/\s+/).filter(Boolean);
+  const clean = text.trim().replace(/\.$/, "");
+  const isThai = /[\u0e00-\u0e7f]/.test(clean);            // Thai has no spaces: segment into words, join without one
+  const sep = isThai ? "" : " ";
+  const words = isThai && typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? Array.from(new (Intl as any).Segmenter("th", { granularity: "word" }).segment(clean), (x: any) => x.segment as string).filter((w) => w.trim())
+    : clean.split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const wOf = (a: number, b: number) => textWidth(words.slice(a, b).join(" "), font);
+  const wOf = (a: number, b: number) => textWidth(words.slice(a, b).join(sep), font);
   const n = words.length;
-  if (n === 1 || wOf(0, n) <= maxW) return [words.join(" ")];
+  if (n === 1 || wOf(0, n) <= maxW) return [words.join(sep)];
   let best: { score: number; lines: string[] } | null = null;
   if (maxLines >= 2) for (let k = 1; k < n; k++) {
     const a = wOf(0, k), b = wOf(k, n);
-    if (a <= maxW && b <= maxW && (!best || Math.max(a, b) < best.score)) best = { score: Math.max(a, b), lines: [words.slice(0, k).join(" "), words.slice(k).join(" ")] };
+    if (a <= maxW && b <= maxW && (!best || Math.max(a, b) < best.score)) best = { score: Math.max(a, b), lines: [words.slice(0, k).join(sep), words.slice(k).join(sep)] };
   }
   if (!best && maxLines >= 3) for (let a = 1; a < n - 1; a++) for (let b = a + 1; b < n; b++) {
     const ws = [wOf(0, a), wOf(a, b), wOf(b, n)];
     if (ws.every((x) => x <= maxW) && (!best || Math.max(...ws) < best.score))
-      best = { score: Math.max(...ws), lines: [words.slice(0, a).join(" "), words.slice(a, b).join(" "), words.slice(b).join(" ")] };
+      best = { score: Math.max(...ws), lines: [words.slice(0, a).join(sep), words.slice(a, b).join(sep), words.slice(b).join(sep)] };
   }
   if (best) return best.lines;
   const out: string[] = [];                      // still too long: greedy
   let cur = "";
-  for (const w of words) { const nx = cur ? `${cur} ${w}` : w; if (cur && textWidth(nx, font) > maxW) { out.push(cur); cur = w; } else cur = nx; }
+  for (const w of words) { const nx = cur ? `${cur}${sep}${w}` : w; if (cur && textWidth(nx, font) > maxW) { out.push(cur); cur = w; } else cur = nx; }
   if (cur) out.push(cur);
   return out.slice(0, maxLines);
 }

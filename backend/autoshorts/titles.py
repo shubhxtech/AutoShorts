@@ -29,8 +29,9 @@ def suggest_titles(ctx: JobContext, p: dict) -> None:
     if clip is None or moment is None:
         return
     lang = (video.language if video else "en") or "en"
-    note = ("Write in the clip's language: Hindi in Devanagari or natural Hinglish; common English words may stay."
-            if lang == "hi" else "Write in English.")
+    note = {"hi": "Write in the clip's language: Hindi in Devanagari or natural Hinglish; common English words may stay.",
+            "th": "Write in natural spoken Thai in Thai script (the clip's language); common English words may stay. "
+                  "The 60-character limit counts Thai letters."}.get(lang, "Write in English.")
     res = llm.structured(TitleOptions,
                          "You write titles for YouTube Shorts and Instagram Reels that make people stop scrolling. "
                          "Each title must be true to what is said in the clip (no clickbait the clip doesn't pay off), "

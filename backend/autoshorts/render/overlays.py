@@ -5,6 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .. import thai
 from . import text as T
 from .captions import hex_rgba
 from .plan import CardEvent, EmojiPop
@@ -51,11 +52,11 @@ class Overlays:
     # ------------------------------------------------------------ sprites
 
     def _wrap_lines(self, text: str, style: T.TextStyle, max_w: float, max_lines: int = 3) -> list[str]:
-        words = text.split()
+        words = thai.tokenize(text)
         if not words:
             return []
-        idx = T.wrap(words, style, max_w)
-        return [" ".join(words[i] for i in ln) for ln in idx][:max_lines]
+        idx = T.wrap(words, style, max_w, thai.needs_space)
+        return [thai.join_words(words[i] for i in ln) for ln in idx][:max_lines]
 
     def _make_hook(self, text: str) -> np.ndarray:
         """The opening text, in one of HOOK_STYLES (mirrored by the dashboard preview).
@@ -74,8 +75,8 @@ class Overlays:
             key = _key_word(text, self.key_words)
             rows = []
             for l in lines:
-                words = l.split(" ")
-                rows.append([T.Span(w + (" " if j < len(words) - 1 else ""),
+                words = thai.tokenize(l)
+                rows.append([T.Span(w + (" " if j < len(words) - 1 and thai.needs_space(w, words[j + 1]) else ""),
                                     self.brand if key and w.strip(",.!?").lower() == key else (255, 255, 255, 255))
                              for j, w in enumerate(words)])
             return T.render(rows, style)
@@ -251,14 +252,16 @@ def balanced_lines(text: str, style: T.TextStyle, max_w: float, max_lines: int =
     """Fewest lines that fit, with line widths as even as possible (no orphan last word).
 
     Mirrored by balancedLines() in the dashboard preview."""
-    words = text.split()
+    words = thai.tokenize(text)                    # Thai is cut into words; other scripts split on spaces
     if not words:
         return []
     width = [T.measure(w, style) for w in words]
     space = T.measure(" ", style)
+    # gap[i] is the space drawn between word i and i+1 (none between two Thai words)
+    gap = [space if thai.needs_space(words[i], words[i + 1]) else 0.0 for i in range(len(words) - 1)]
 
     def w_of(a: int, b: int) -> float:
-        return sum(width[a:b]) + space * max(0, b - a - 1)
+        return sum(width[a:b]) + sum(gap[a:b - 1])
 
     n = len(words)
     if w_of(0, n) <= max_w or n == 1:
@@ -268,7 +271,7 @@ def balanced_lines(text: str, style: T.TextStyle, max_w: float, max_lines: int =
         if max_lines >= 2 and w_of(0, k) <= max_w and w_of(k, n) <= max_w:
             score = max(w_of(0, k), w_of(k, n))
             if best is None or score < best[0]:
-                best = (score, [" ".join(words[:k]), " ".join(words[k:])])
+                best = (score, [thai.join_words(words[:k]), thai.join_words(words[k:])])
     if best is None and max_lines >= 3:
         for a in range(1, n - 1):
             for b in range(a + 1, n):
@@ -276,9 +279,9 @@ def balanced_lines(text: str, style: T.TextStyle, max_w: float, max_lines: int =
                 if all(w_of(x, y) <= max_w for x, y in parts):
                     score = max(w_of(x, y) for x, y in parts)
                     if best is None or score < best[0]:
-                        best = (score, [" ".join(words[x:y]) for x, y in parts])
+                        best = (score, [thai.join_words(words[x:y]) for x, y in parts])
     if best is None:                       # still too long: fall back to greedy wrapping
-        return [" ".join(words[i] for i in ln) for ln in T.wrap(words, style, max_w)][:max_lines]
+        return [thai.join_words(words[i] for i in ln) for ln in T.wrap(words, style, max_w, thai.needs_space)][:max_lines]
     return best[1]
 
 
@@ -307,12 +310,12 @@ def hook_size(text: str) -> int:
 
 _HOOK_STOP = {"the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at", "for", "with", "is", "are", "was",
               "you", "your", "this", "that", "it", "i", "my", "we", "they", "he", "she", "be", "do", "does", "why", "how",
-              "what", "who", "when", "will", "can", "never", "just", "about", "from", "most", "people"}
+              "what", "who", "when", "will", "can", "never", "just", "about", "from", "most", "people"} | thai.STOPWORDS
 
 
 def _key_word(text: str, prefer: set[str] | None = None) -> str:
     """The word in a hook worth highlighting: numbers, then words the LLM marked as key, then the longest content word."""
-    words = [w.strip(",.!?:;\"'").lower() for w in text.split()]
+    words = [w.strip(",.!?:;\"'").lower() for w in thai.tokenize(text)]
     nums = [w for w in words if any(ch.isdigit() for ch in w)]
     if nums:
         return nums[0]
