@@ -1,4 +1,4 @@
-"""Sentence restoration for unpunctuated transcripts (Whisper often skips punctuation in Hindi and fast speech).
+"""Sentence restoration for unpunctuated transcripts (Whisper often skips punctuation in Hindi, Thai and fast speech).
 
 The local LLM reads numbered words and says which ones end a sentence. We store that as a hidden
 `eos` flag on the word (the visible text is unchanged), and sentence splitting uses it. Every later
@@ -19,8 +19,10 @@ class Ends(BaseModel):
     ends: list[int] = Field(description="numbers of the words that end a sentence or complete thought")
 
 
-SYSTEM = ("You restore sentence boundaries in a raw speech transcript (Hindi, English or Hinglish). "
-          "Mark the word that ends each complete sentence or thought. Typical sentences are 6-25 words.")
+SYSTEM = ("You restore sentence boundaries in a raw speech transcript (Hindi, English, Hinglish or Thai). "
+          "Mark the word that ends each complete sentence or thought. Typical sentences are 6-25 words. "
+          "In Thai, a sentence often ends on a particle such as ครับ, ค่ะ, นะ or a question word like ไหม; a new sentence "
+          "usually starts with a subject, a connective (แต่, แล้ว, เพราะ) or a topic change.")
 
 
 def needs_restoring(words: list[dict]) -> bool:

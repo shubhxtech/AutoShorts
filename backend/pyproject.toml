@@ -36,6 +36,7 @@ dependencies = [
   "pyobjc-framework-CoreText>=10; sys_platform == 'darwin'",
   "torch>=2.2",                 # forced alignment (wav2vec2); voices and images on Windows/Linux
   "transformers>=4.40",
+  "pythainlp>=5.0",             # Thai word segmentation and number-to-words
   # Windows / Linux: Whisper through CTranslate2 (CUDA when present). The LLM runs in Ollama or LM Studio.
   "faster-whisper>=1.1; sys_platform != 'darwin'",
 ]

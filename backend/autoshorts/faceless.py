@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, Field, field_validator
 
-from . import llm, logs, settings
+from . import llm, logs, settings, thai
 from .config import paths
 from .db import save, session
 from .jobs.queue import JobContext, enqueue, task
@@ -203,6 +203,9 @@ def write_script(topic: str, reference: str, language: str, seconds: int, niche:
     if language.lower().startswith("hi"):
         lang = ("\nWrite narration, headings and options in natural spoken Hindi in Devanagari script (common English "
                 "words may stay in English). Visual descriptions stay in English.")
+    elif thai.is_thai_language(language):
+        lang = ("\nWrite narration, headings and options in natural spoken Thai in Thai script (common English "
+                "words and brand names may stay in English). Use plain numerals for numbers. Visual descriptions stay in English.")
     prompt = (f"FORMAT: {f.name}. {f.prompt}\n\nTopic: {topic or 'from the reference'}\nNiche: {niche or 'general'}\n"
               f"Language: {language}{lang}\nLength: about {words} spoken words total ({seconds} seconds).{cta_line}{ref}")
     script = llm.structured(Script, SYSTEM, prompt, max_tokens=3500, temperature=0.7)
@@ -332,10 +335,12 @@ def clean_markup(text: str) -> str:
 def speakable(text: str) -> str:
     """Text the voice model can read: ranges, arrows and symbols become words."""
     t = clean_markup(text)
+    if thai.has_thai(t):
+        return thai.normalize_for_tts(t)
     t = re.sub(r"(\d)\s*[–—-]\s*(\d)", r"\1 to \2", t)
     t = t.replace("→", " to ").replace("&", " and ").replace("%", " percent").replace("—", ", ").replace("–", ", ")
     t = re.sub(r"\.{3,}|…", "... ", t)
-    t = re.sub(r"[^\w\s.,!?'\-:;$]", " ", t)
+    t = re.sub(r"[^\w\u0900-\u097f\s.,!?'\-:;$]", " ", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -422,7 +427,7 @@ def reference_transcript(url: str) -> str:
     tmp = paths().tmp / "ref"
     tmp.mkdir(exist_ok=True)
     opts = {"quiet": True, "skip_download": True, "writeautomaticsub": True, "writesubtitles": True,
-            "subtitleslangs": ["en", "hi", "en-orig"], "subtitlesformat": "vtt", "outtmpl": str(tmp / "%(id)s")}
+            "subtitleslangs": ["en", "hi", "th", "en-orig"], "subtitlesformat": "vtt", "outtmpl": str(tmp / "%(id)s")}
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(url, download=True)
     for f in tmp.glob(f"{info['id']}*.vtt"):
@@ -545,7 +550,7 @@ def voiceover(script: Script, voice: str, work: Path, ctx: JobContext, lo: float
                 tts(text, wav, voice)
             except Exception as exc:
                 log.warning("voice failed on scene %d (%s); retrying with plain text", k, exc)
-                tts(re.sub(r"[^\w .,!?']", " ", text), wav, voice)
+                tts(re.sub(r"[^\w\u0900-\u097f\u0e00-\u0e7f .,!?']", " ", text), wav, voice)
             cache[str(k)] = key
             cache_path.write_text(json.dumps(cache, indent=1))
         clips.append(read_audio(wav))
@@ -681,7 +686,7 @@ def finish_base(vid: int, script: Script, images: list, timings: list, clean: Pa
              progress=lambda f, m: ctx.progress(0.72 + 0.12 * f, m))
     pr = probe(base)
     wav16 = work / "audio16k.wav"
-    lang = "hi" if script.language.lower().startswith("hi") else "en"
+    lang = "hi" if script.language.lower().startswith("hi") else "th" if thai.is_thai_language(script.language) else "en"
     # Same narration as last time (only pictures or on-screen text changed): reuse its word timings.
     import hashlib
 

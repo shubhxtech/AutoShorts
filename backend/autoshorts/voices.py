@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import logs
+from . import logs, thai
 from .config import paths
 
 log = logs.get("voices")
@@ -29,6 +29,7 @@ MODELS = {
     "design": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
     "chatterbox": "mlx-community/chatterbox-turbo-fp16",
     "clone": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",   # speaks in the voice of a reference clip
+    "mms-th": "facebook/mms-tts-tha",                         # Thai (Kokoro and Qwen3-TTS have no Thai voice)
 }
 
 # VoiceDesign invents a voice from its description on every call, so reading scene by scene gives a slightly
@@ -94,6 +95,8 @@ def catalog() -> list[dict]:
     for f in sorted((paths().home / "voices").glob("*.wav")) if (paths().home / "voices").exists() else []:
         out.append({"id": f"chatterbox:clone:{f.name}", "engine": "chatterbox", "label": f"Clone: {f.stem}",
                     "note": "Your uploaded voice sample", "group": "Your voices"})
+    out.append({"id": "mms:th", "engine": "mms", "label": "Thai (MMS)", "note": "Thai narration (single voice, CPU-friendly)",
+                "group": "Thai"})
     for k, v in KOKORO.items():
         out.append({"id": f"kokoro:{k}", "engine": "kokoro", "label": v, "note": "Fast, lighter quality",
                     "group": "Fast (Kokoro)"})
@@ -179,10 +182,40 @@ def normalize_id(voice: str) -> str:
     return voice if ":" in voice else f"kokoro:{voice}"
 
 
+_mms: dict = {}
+
+
+def _synth_thai(text: str, speed: float) -> tuple[np.ndarray, int]:
+    """Thai via Meta's MMS-TTS (VITS). Runs through transformers + torch on every platform."""
+    import torch
+    from transformers import AutoTokenizer, VitsModel
+
+    if "model" not in _mms:
+        log.info("loading Thai voice model %s", MODELS["mms-th"])
+        _mms["tok"] = AutoTokenizer.from_pretrained(MODELS["mms-th"])
+        _mms["model"] = VitsModel.from_pretrained(MODELS["mms-th"]).eval()
+    model, tok = _mms["model"], _mms["tok"]
+    model.speaking_rate = float(speed) or 1.0
+    sr = int(model.config.sampling_rate)
+    pause = np.zeros(int(sr * 0.25), np.float32)
+    out: list[np.ndarray] = []
+    for chunk in thai.tts_chunks(thai.normalize_for_tts(text)):
+        inputs = tok(chunk, return_tensors="pt")
+        if inputs["input_ids"].shape[-1] == 0:
+            continue
+        with torch.no_grad():
+            wav = model(**inputs).waveform[0].cpu().numpy().astype(np.float32)
+        out += [wav, pause]
+    return (np.concatenate(out) if out else np.zeros(sr // 2, np.float32)), sr
+
+
 def synth(text: str, voice: str, speed: float = 1.0) -> tuple[np.ndarray, int]:
     voice = normalize_id(voice)
     parts = voice.split(":")
     engine = parts[0]
+    # None of the other engines can read Thai, so Thai text always goes to the Thai voice.
+    if engine == "mms" or thai.has_thai(text):
+        return _synth_thai(text, speed)
     if backend() == "torch":
         from . import voices_torch
 

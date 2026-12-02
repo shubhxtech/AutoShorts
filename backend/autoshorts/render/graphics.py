@@ -8,6 +8,7 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from .. import thai
 from . import text as T
 from .plan import CardEvent
 
@@ -82,8 +83,9 @@ def card_sprite(kind: str, text: str, label: str, items: tuple, emoji: str, n_it
     if kind == "question":
         st = T.TextStyle(font=heavy, size=62, background=(255, 255, 255, 255), background_pad=(60, 44),
                          background_radius=90)
-        words = text.split()
-        lines = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)][:3]
+        words = thai.tokenize(text)
+        step = 6 if thai.has_thai(text) else 4          # Thai words are short: more of them fit on a line
+        lines = [thai.join_words(words[i:i + step]) for i in range(0, len(words), step)][:3]
         spr = T.render([[T.Span(l, INK)] for l in lines], st)
         # Thought-bubble dots.
         h, w = spr.shape[:2]
@@ -93,11 +95,11 @@ def card_sprite(kind: str, text: str, label: str, items: tuple, emoji: str, n_it
             cv2.circle(out, (int(cx), int(cy)), r, (255, 255, 255, 255), -1, lineType=cv2.LINE_AA)
         return _shadowed(out)
     # title: dark card, white headline, accent second line
-    words = text.split()
+    words = thai.tokenize(text)
     half = max(1, (len(words) + 1) // 2) if len(words) > 3 else len(words)
-    rows = [[T.Span(" ".join(words[:half]).upper(), (255, 255, 255, 255))]]
+    rows = [[T.Span(thai.join_words(words[:half]).upper(), (255, 255, 255, 255))]]
     if words[half:]:
-        rows.append([T.Span(" ".join(words[half:]).upper(), ACCENT)])
+        rows.append([T.Span(thai.join_words(words[half:]).upper(), ACCENT)])
     if emoji:
         rows.insert(0, [T.Span(emoji, (255, 255, 255, 255), 0.9)])
     st = T.TextStyle(font=heavy, size=74, background=(20, 20, 19, 255), background_pad=(56, 40),

@@ -1,8 +1,8 @@
 """Cross-platform text rasterizer (Skia + HarfBuzz) used on Windows and Linux.
 
 Mirrors the CoreText backend: same layout maths, per-span colours, highlight boxes, stroke, shadow and
-background box, so captions look the same on every OS. Shaping comes from HarfBuzz, so Devanagari
-(and any other script) renders correctly, and emoji fall back to the system colour-emoji font.
+background box, so captions look the same on every OS. Shaping comes from HarfBuzz, so Devanagari and Thai
+(and any other script) render correctly, and emoji fall back to the system colour-emoji font.
 
 The Mac fonts the editor asks for by PostScript name are mapped to open-licensed look-alikes
 (Montserrat, Anton, Noto) that are downloaded once into the data folder.
@@ -27,6 +27,7 @@ FONT_FILES = {
     "Montserrat-Black.ttf": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Black.ttf",
     "Anton-Regular.ttf": "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf",
     "NotoSansDevanagari-Bold.ttf": "https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansDevanagari/hinted/ttf/NotoSansDevanagari-Bold.ttf",
+    "NotoSansThai-Bold.ttf": "https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Bold.ttf",
     "NotoSerif-Bold.ttf": "https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSerif/hinted/ttf/NotoSerif-Bold.ttf",
 }
 
@@ -40,8 +41,10 @@ FONT_MAP = {
     "Georgia-Bold": (["Georgia", "Noto Serif", "DejaVu Serif"], 700, False),
     "NewYork-Bold": (["New York", "Georgia", "Noto Serif"], 700, False),
 }
-# Tried after the main family, glyph by glyph: Devanagari, then colour emoji, then anything.
+# Tried after the main family, glyph by glyph: Devanagari, Thai, then colour emoji, then anything.
+# (Montserrat and the other Latin fonts have no Thai letters, so every Thai glyph comes from this list.)
 FALLBACK_FAMILIES = ["Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", "Mangal",
+                     "Noto Sans Thai", "Leelawadee UI", "Thonburi", "Sukhumvit Set", "Garuda", "Loma", "Tahoma",
                      "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Symbol", "DejaVu Sans"]
 
 
@@ -53,7 +56,7 @@ def available() -> bool:
         return True
     except ImportError as exc:
         # On Linux this is usually missing system libraries: sudo apt install libegl1 libgl1 libfontconfig1
-        log.warning("Skia text rendering unavailable (%s); Hindi captions and emoji may render incorrectly", exc)
+        log.warning("Skia text rendering unavailable (%s); Hindi and Thai captions and emoji may render incorrectly", exc)
         return False
 
 
@@ -85,13 +88,17 @@ def ensure_fonts() -> list[Path]:
     return out
 
 
-# System fonts that cover what the open fonts don't (colour emoji, Devanagari), per OS.
+# System fonts that cover what the open fonts don't (colour emoji, Devanagari, Thai), per OS.
 SYSTEM_FALLBACK_FILES = [
     "C:/Windows/Fonts/seguiemj.ttf", "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/NirmalaB.ttc",
     "C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/LeelaUIb.ttf", "C:/Windows/Fonts/LeelawUI.ttf", "C:/Windows/Fonts/tahomabd.ttf",
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf", "/usr/share/fonts/opentype/noto/NotoSansThai-Bold.ttf",
+    "/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf", "/usr/share/fonts/truetype/tlwg/Loma-Bold.ttf",
     "/System/Library/Fonts/Apple Color Emoji.ttc", "/System/Library/Fonts/Kohinoor.ttc",
+    "/System/Library/Fonts/Thonburi.ttc", "/System/Library/Fonts/Supplemental/Thonburi.ttc",
 ]
 
 

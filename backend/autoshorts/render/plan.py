@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .. import llm, logs
+from .. import llm, logs, thai
 from .edl import EDL, OutWord
 
 log = logs.get("plan")
@@ -76,17 +76,23 @@ Only use words that appear in the transcript for phrases."""
 
 def plan_prompt(words: list[OutWord], hook: str, niche: str, language: str) -> str:
     lines, cur, start = [], [], 0.0
+    # Thai has no sentence punctuation, so lines are cut by length and the words are joined without spaces.
+    is_thai = thai.is_thai_language(language) or thai.looks_thai(w.text for w in words)
+    join = thai.join_words if is_thai else " ".join
+    per_line = 30 if is_thai else 18
     for w in words:
         if not cur:
             start = w.start
         cur.append(w.text)
-        if re.search(r"[.!?…।]$", w.text) or len(cur) >= 18:
-            lines.append(f"({start:4.1f}s) {' '.join(cur)}")
+        if re.search(r"[.!?…।]$", w.text) or len(cur) >= per_line:
+            lines.append(f"({start:4.1f}s) {join(cur)}")
             cur = []
     if cur:
-        lines.append(f"({start:4.1f}s) {' '.join(cur)}")
+        lines.append(f"({start:4.1f}s) {join(cur)}")
+    note = ("for Hindi use Hinglish in Latin script; for Thai write in Thai script, common English words may stay "
+            "in English")
     return (f"Niche: {niche or 'general'}\nLanguage: {language or 'en'} (headline, card text and CTA in this language; "
-            f"for Hindi use Hinglish in Latin script)\nOn-screen hook for the first seconds: {hook}\n\n"
+            f"{note})\nOn-screen hook for the first seconds: {hook}\n\n"
             "Transcript with output timestamps:\n" + "\n".join(lines) + "\n\nPlan the edit.")
 
 
@@ -180,11 +186,12 @@ def _ease(x: float) -> float:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^\w\u0900-\u097F']+", "", s.lower())
+    return re.sub(r"[^\w\u0900-\u097F\u0E00-\u0E7F']+", "", s.lower())
 
 
 def find_phrase(words: list[OutWord], phrase: str, after: float = -1) -> int | None:
-    toks = [_norm(t) for t in phrase.split() if _norm(t)]
+    # Thai phrases come back from the LLM without spaces; tokenize() cuts them into the same words as the transcript.
+    toks = [_norm(t) for t in thai.tokenize(phrase) if _norm(t)]
     if not toks:
         return None
     norms = [_norm(w.text) for w in words]

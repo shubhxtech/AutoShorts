@@ -109,7 +109,7 @@ export default function Sources() {
             </Field>
             <Field label="Niche"><input className="input" value={form.niche || ""} onChange={(e) => set("niche", e.target.value)} /></Field>
             <Field label="Language"><select className="input" value={form.language} onChange={(e) => set("language", e.target.value)}>
-              {[["auto", "Detect"], ["en", "English"], ["hi", "Hindi"], ["es", "Spanish"], ["pt", "Portuguese"], ["ar", "Arabic"]].map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+              {[["auto", "Detect"], ["en", "English"], ["hi", "Hindi"], ["th", "Thai (ไทย)"], ["es", "Spanish"], ["pt", "Portuguese"], ["ar", "Arabic"]].map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <Field label="Hindi captions"><select className="input" value={form.caption_script} onChange={(e) => set("caption_script", e.target.value)}>
               <option value="native">Devanagari</option><option value="latin">Hinglish (Latin script)</option></select></Field>
             <div className="space-y-3 md:col-span-2">

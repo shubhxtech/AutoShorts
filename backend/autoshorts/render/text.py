@@ -1,7 +1,7 @@
 """Text rasterizer for captions and overlays.
 
 On macOS this uses CoreText, which shapes every script correctly (Devanagari,
-Arabic, CJK) and renders Apple Color Emoji, falling back across fonts
+Thai, Arabic, CJK) and renders Apple Color Emoji, falling back across fonts
 automatically. Elsewhere it uses Pillow. Output is a premultiplied RGBA uint8
 array, ready for `blend`.
 """
@@ -9,6 +9,7 @@ array, ready for `blend`.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -325,17 +326,22 @@ def measure(text: str, style: TextStyle, scale: float = 1.0) -> float:
     return _pil_font(int(style.size * scale)).getlength(text)
 
 
-def wrap(words: list[str], style: TextStyle, max_width: float) -> list[list[int]]:
-    """Greedy word wrap; returns lists of word indices per line."""
+def wrap(words: list[str], style: TextStyle, max_width: float,
+         between: Callable[[str, str], bool] | None = None) -> list[list[int]]:
+    """Greedy word wrap; returns lists of word indices per line.
+
+    `between(prev, next)` says whether a space is drawn between two neighbouring words on a line (default: always).
+    Thai passes thai.needs_space, which leaves no gap between two Thai words."""
     lines: list[list[int]] = [[]]
     width = 0.0
     space = measure(" ", style)
     for i, w in enumerate(words):
         ww = measure(w, style)
-        if lines[-1] and width + space + ww > max_width:
+        gap = space if lines[-1] and (between is None or between(words[lines[-1][-1]], w)) else 0.0
+        if lines[-1] and width + gap + ww > max_width:
             lines.append([i])
             width = ww
         else:
-            width += (space if lines[-1] else 0) + ww
+            width += gap + ww
             lines[-1].append(i)
     return [l for l in lines if l]

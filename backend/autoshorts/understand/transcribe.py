@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import logs, settings
+from .. import logs, settings, thai
 from ..media import load_wav_mono
 
 log = logs.get("transcribe")
@@ -50,9 +50,10 @@ def _mlx_transcribe(chunk: np.ndarray, model: str, language: str | None) -> dict
     import mlx_whisper
 
     # A punctuated prompt keeps Whisper writing punctuation on fast, run-on speech.
+    prompt = thai.INITIAL_PROMPT if thai.is_thai_language(language) else \
+        "Hello, and welcome back. Today we're talking about it. Right? Yes! Let's go."
     kwargs = dict(path_or_hf_repo=model, word_timestamps=True, verbose=None, language=language,
-                  condition_on_previous_text=False,
-                  initial_prompt="Hello, and welcome back. Today we're talking about it. Right? Yes! Let's go.")
+                  condition_on_previous_text=False, initial_prompt=prompt)
     params = inspect.signature(mlx_whisper.transcribe).parameters
     if "hallucination_silence_threshold" in params:
         kwargs["hallucination_silence_threshold"] = 2.0
@@ -83,7 +84,8 @@ def _faster_transcribe(chunk: np.ndarray, model: str, language: str | None) -> d
 
     name = "large-v3-turbo" if "turbo" in model else "small"
     wm = _fw_model(name)
-    segments, info = wm.transcribe(chunk, word_timestamps=True, language=language, condition_on_previous_text=False)
+    segments, info = wm.transcribe(chunk, word_timestamps=True, language=language, condition_on_previous_text=False,
+                                   initial_prompt=thai.INITIAL_PROMPT if thai.is_thai_language(language) else None)
     segs = []
     for s in segments:
         segs.append({"start": s.start, "end": s.end, "text": s.text,
@@ -105,8 +107,13 @@ def _engine():
         raise RuntimeError("No Whisper engine installed (mlx-whisper on Apple silicon, or faster-whisper)") from exc
 
 
-def build_sentences(words: list[dict], max_words: int = 40, pause_s: float = 0.9) -> list[dict]:
-    """Split on punctuation; for run-on stretches without it, split on the longest pauses instead."""
+def build_sentences(words: list[dict], max_words: int = 40, pause_s: float = 0.9,
+                    language: str | None = None) -> list[dict]:
+    """Split on punctuation; for run-on stretches without it, split on the longest pauses instead.
+
+    Thai words are joined without spaces. `language` is optional: Thai is recognised from the words themselves."""
+    is_thai = thai.is_thai_language(language) or (language is None and thai.looks_thai(w["w"] for w in words))
+    join = thai.join_words if is_thai else " ".join
     sentences, start = [], 0
     for i, w in enumerate(words):
         last = i == len(words) - 1
@@ -117,13 +124,15 @@ def build_sentences(words: list[dict], max_words: int = 40, pause_s: float = 0.9
         if last or w.get("eos") or SENT_END.search(w["w"]) or gap > pause_s or soft or run >= max_words:
             chunk = words[start:i + 1]
             sentences.append({"s": chunk[0]["s"], "e": chunk[-1]["e"], "w0": start, "w1": i + 1,
-                              "text": " ".join(x["w"] for x in chunk).strip(), "speaker": None})
+                              "text": join([x["w"] for x in chunk]).strip(), "speaker": None})
             start = i + 1
     return sentences
 
 
 # Languages Whisper confuses with Hindi (same spoken language, different script).
 HINDI_LIKE = {"ur", "pa", "sd", "ne", "mr", "bn", "gu", "sa", "bho"}
+# ... and with Thai (Lao is spoken and written very close to it).
+THAI_LIKE = {"lo"}
 
 
 def allowed_language(detected: str | None) -> str:
@@ -132,6 +141,8 @@ def allowed_language(detected: str | None) -> str:
         return detected or allowed[0]
     if detected in HINDI_LIKE and "hi" in allowed:
         return "hi"
+    if detected in THAI_LIKE and "th" in allowed:
+        return "th"
     return "en" if "en" in allowed else allowed[0]
 
 
@@ -144,6 +155,7 @@ def transcribe(wav_path: str | Path, out_path: str | Path, language: str | None 
     engine = _engine()
     points = _split_points(audio, sr)
     words: list[dict] = []
+    pieces: list[thai.Piece] = []           # Thai only: Whisper's raw pieces, re-segmented into words at the end
     detected = language
     for k in range(len(points) - 1):
         a, b = points[k], points[k + 1]
@@ -154,21 +166,28 @@ def transcribe(wav_path: str | Path, out_path: str | Path, language: str | None 
         if not detected or detected == "auto":
             raw = res.get("language") or detected
             detected = allowed_language(raw)
-            if detected != raw:
+            if detected != raw or thai.is_thai_language(detected):
+                # A different language than Whisper guessed, or Thai: run again with the language (and the Thai
+                # prompt) set, which matters more for Thai than a lost minute.
                 log.info("detected %s; transcribing as %s (allowed: %s)", raw, detected, settings.get("allowed_languages"))
                 res = engine(chunk, model, detected)
         for seg in res.get("segments", []):
             for w in seg.get("words") or []:
-                text = (w.get("word") or "").strip()
+                raw_text = w.get("word") or ""
+                text = raw_text.strip()
                 if not text:
                     continue
                 s, e = float(w["start"]) + a, float(w["end"]) + a
                 if words and s < words[-1]["s"]:
                     continue  # overlap at chunk boundary
                 add_word(words, text, s, e, float(w.get("probability", 1.0)))
+                if thai.is_thai_language(detected):
+                    pieces.append((raw_text, s, e, float(w.get("probability", 1.0))))
+    if pieces:
+        words = thai.segment_pieces(pieces)
     _drop_repetition_loops(words)
     data = {"language": detected or "en", "duration": len(audio) / sr, "words": words,
-            "sentences": build_sentences(words)}
+            "sentences": build_sentences(words, language=detected)}
     Path(out_path).write_text(json.dumps(data, ensure_ascii=False))
     _release()
     if progress:

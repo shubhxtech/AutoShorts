@@ -72,7 +72,7 @@ def triage(comments: list[Comment], acc: Account, src: Source | None, context: s
     if llm.available() and comments:
         listing = "\n".join(f"{i + 1}. @{c.author}: {c.text[:400]}" for i, c in enumerate(comments))
         system = (f"You manage comments for the social page '{acc.name}' ({acc.niche or 'general'} niche). "
-                  f"Voice: {acc.voice}. Reply language: match the commenter (Hinglish if they write Hinglish). "
+                  f"Voice: {acc.voice}. Reply language: match the commenter (Hinglish if they write Hinglish, Thai if they write Thai). "
                   "Never promise things, never argue, never share personal info. For criticism, be gracious and brief. "
                   f"If someone asks for the full episode, point them to: {(src.credit_text if src else '') or 'the link in bio'}"
                   f"{(' ' + src.credit_link) if src and src.credit_link else ''}.")

@@ -10,15 +10,18 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .. import thai
+
 LEADING_FILLER = {"and", "so", "but", "um", "uh", "like", "yeah", "okay", "ok", "well", "because", "cause", "anyway",
                   # Hindi / Hinglish openers
                   "तो", "और", "लेकिन", "पर", "मतलब", "यानी", "अच्छा", "हाँ", "हां", "ना", "कि", "वो", "toh", "aur", "matlab",
-                  "yaani", "accha", "haan"}
-FILLERS = {"um", "uh", "umm", "uhh", "erm", "er", "hmm", "mm", "mhm", "uhm", "ah", "eh"}
+                  "yaani", "accha", "haan"} | thai.LEADING_FILLER
+FILLERS = {"um", "uh", "umm", "uhh", "erm", "er", "hmm", "mm", "mhm", "uhm", "ah", "eh"} | thai.FILLERS
 
 
 def _norm(w: str) -> str:
-    return re.sub(r"[^\w\u0900-\u097F']+", "", w.lower())
+    # \w drops Thai vowel and tone marks (they aren't alphanumeric), so the Thai block is kept explicitly.
+    return re.sub(r"[^\w\u0900-\u097F\u0E00-\u0E7F']+", "", w.lower())
 
 
 @dataclass

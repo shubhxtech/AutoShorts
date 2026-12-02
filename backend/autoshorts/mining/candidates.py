@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .. import thai
 from ..understand.signals import sentence_intensity
 
 HOOK_OPENERS = ("the ", "here's", "nobody", "everyone", "most people", "if you", "the biggest", "the worst",
                 "the best", "the secret", "the truth", "never", "stop", "why ", "how ", "what ", "i was", "i had",
-                "this is", "you need", "you have to", "my ", "i'll tell you", "let me tell you")
+                "this is", "you need", "you have to", "my ", "i'll tell you", "let me tell you") + thai.HOOK_OPENERS
+
+SENTENCE_END = (".", "!", "?", "।", "…")
+
+
+def ends_sentence(text: str) -> bool:
+    """Thai has no sentence punctuation: its sentences come from the (LLM-restored) transcript and count as complete."""
+    return text.rstrip().endswith(SENTENCE_END) or thai.has_thai(text)
 
 
 @dataclass
@@ -34,7 +42,7 @@ def hook_signal(sent: dict) -> float:
         s += 0.5
     s += 0.35 * min(3, sent.get("triggers", 0))
     s += 0.25 * min(2, sent.get("numbers", 0))
-    if 4 <= len(t.split()) <= 18:
+    if 4 <= thai.word_count(t) <= 18:
         s += 0.3
     if sent.get("weak_open"):
         s -= 0.9
@@ -52,7 +60,7 @@ def score_window(sents: list[dict], s0: int, s1: int) -> tuple[float, dict]:
     laughs = sum(s.get("laughs", 0) for s in chunk)
     speakers = {s.get("speaker") for s in chunk if s.get("speaker")}
     rate = sum(s.get("rate", 0) for s in chunk) / len(chunk)
-    ends_clean = chunk[-1]["text"].rstrip().endswith((".", "!", "?", "।"))
+    ends_clean = ends_sentence(chunk[-1]["text"]) and not chunk[-1]["text"].rstrip().endswith("…")
     dead_air = sum(min(2.0, s.get("gap_after", 0)) for s in chunk[:-1])
     hook = hook_signal(first)
     payoff = sentence_intensity(chunk[-1]) + 0.3 * chunk[-1].get("exclaim", False) + 0.4 * (laughs > 0)
@@ -84,7 +92,7 @@ def generate(timeline: dict, min_s: float = 20, max_s: float = 90) -> list[Windo
                 break
             if dur < min_s:
                 continue
-            if not sents[j]["text"].rstrip().endswith((".", "!", "?", "।", "…")):
+            if not ends_sentence(sents[j]["text"]):
                 continue
             score, feats = score_window(sents, i, j)
             out.append(Window(i, j, start, sents[j]["e"], score, feats))

@@ -17,7 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import logs
+from . import logs, thai
 from .media import ffmpeg_bin
 from .render import sfx as SFX
 from .render import text as T
@@ -129,8 +129,8 @@ def _place(frame: np.ndarray, spr: np.ndarray, cx: float, cy: float, scale: floa
 
 def _wrap_lines(text: str, size: float, max_w: float, font: str) -> list[str]:
     st = T.TextStyle(font=font, size=size)
-    words = text.split()
-    return [" ".join(words[i] for i in line) for line in T.wrap(words, st, max_w)] if words else []
+    words = thai.tokenize(text)
+    return [thai.join_words(words[i] for i in line) for line in T.wrap(words, st, max_w, thai.needs_space)] if words else []
 
 
 @lru_cache(maxsize=64)
@@ -220,12 +220,14 @@ def _blit(dst: np.ndarray, spr: np.ndarray, x: int, y: int) -> None:
 @lru_cache(maxsize=64)
 def _quote_sprite(text: str, n_words: int) -> np.ndarray:
     font = T.resolve_font("Georgia-Bold", "NewYork-Bold", _heavy())
-    words = text.split()
+    words = thai.tokenize(text)
     st = T.TextStyle(font=font, size=96, line_spacing=1.12, shadow=24, shadow_color=(0, 0, 0, 220))
-    lines = T.wrap(words, st, W - 200)
+    lines = T.wrap(words, st, W - 200, thai.needs_space)
     rows = []
     for line in lines:
-        rows.append([T.Span(words[i] + " ", WHITE if i < n_words else (0, 0, 0, 0)) for i in line])
+        rows.append([T.Span(words[i] + (" " if thai.needs_space(words[i], words[line[k + 1]]) else "")
+                            if k < len(line) - 1 else words[i] + " ", WHITE if i < n_words else (0, 0, 0, 0))
+                     for k, i in enumerate(line)])
     return T.render(rows, st)
 
 
@@ -263,7 +265,7 @@ def draw_graphics(frame: np.ndarray, fmt: str, scenes: list, k: int, tm: SceneTi
         a = _back(u / 0.35)
         _place(frame, _post_card(sc.heading), W / 2, H * 0.42, 0.6 + 0.4 * a, min(1.0, u / 0.12))
     elif fmt == "quote" and sc.heading:
-        words = sc.heading.split()
+        words = thai.tokenize(sc.heading)
         speak = max(0.4, tm.speech_end - tm.start)
         n = min(len(words), 1 + int(len(words) * max(0.0, u) / (speak * 0.85)))
         _place(frame, _quote_sprite(sc.heading, n), W / 2, H * 0.46)

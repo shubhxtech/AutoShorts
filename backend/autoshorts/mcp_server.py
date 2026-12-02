@@ -94,7 +94,7 @@ def make_faceless_video(topic: str = "", script_text: str = "", format: str = "s
                         language: str = "English", seconds: int = 45, voice: str = "", count: int = 1) -> dict:
     """Make a faceless narrated video from a topic (or a ready script). count makes up to 10 variations at once.
 
-    language: English or Hindi. See faceless_formats for format, style and voice ids.
+    language: English, Hindi or Thai. See faceless_formats for format, style and voice ids.
     """
     body: dict[str, Any] = {"topic": topic, "script_text": script_text, "format": format, "style": style,
                             "language": language, "seconds": seconds, "count": count}

@@ -25,8 +25,8 @@ DEFAULTS: dict[str, Any] = {
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
     "hf_token": "",                       # pyannote diarization
     "diarization": False,
-    "allowed_languages": ["en", "hi"],    # anything else Whisper detects is mapped to one of these (Urdu -> Hindi)
-    "forced_alignment": True,             # wav2vec2 re-timing of words in chosen clips (English)
+    "allowed_languages": ["en", "hi", "th"],   # anything else Whisper detects is mapped to one of these (Urdu -> Hindi)
+    "forced_alignment": True,             # wav2vec2 re-timing of words in chosen clips (English only; Hindi and Thai keep Whisper's timing)
     # Mining
     "moments_per_video": 6,
     "min_moment_s": 20,
