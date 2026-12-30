@@ -112,6 +112,7 @@ class Video(SQLModel, table=True):
     transcript_path: str = ""
     timeline_path: str = ""
     source_deleted: bool = False
+    request: dict = JSONField({})        # what you asked for (mining/request.py): topic, lengths, count, time range
 
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

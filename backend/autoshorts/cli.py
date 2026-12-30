@@ -138,17 +138,20 @@ def add_url(url: str,
             i_have_rights: bool = typer.Option(False, "--i-have-rights", help="Confirm you own it or have permission"),
             proof: str = typer.Option("", help="Link to the licence, permission email or campaign"),
             credit: str = typer.Option("", help="Credit text for captions and the end card"),
+            about: str = typer.Option("", help="What the clips should be about"),
+            count: int = typer.Option(None, help="How many clips to look for"),
             niche: str = typer.Option(""), run: bool = typer.Option(True, help="Process right away in this terminal")):
     """Paste a video link (YouTube or any yt-dlp supported site) and turn it into clips."""
     from .api.routes import QuickIn, quick_add
     from .db import session
+    from .mining.request import ClipRequest
 
     _boot()
     if not i_have_rights:
         raise typer.BadParameter("add --i-have-rights to confirm you own this video or have permission to clip it")
     with session() as s:
         res = quick_add(QuickIn(url=url, rights_type=rights, attest=True, proof_url=proof, credit_text=credit,
-                                niche=niche), s)
+                                niche=niche, request=ClipRequest(topic=about, count=count)), s)
     console.print(f"video #{res['video']['id']} queued: {res['video']['title'] or url}")
     if run:
         drain(timeout=7200)

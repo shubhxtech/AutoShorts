@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { FileVideo, FolderOpen, Link2, Loader2, Sparkles, X } from "lucide-react";
-import { api, fmt, uploadVideo, type Account } from "../api";
+import { useNavigate } from "react-router-dom";
+import { api, fmt, uploadVideo, type Account, type Video } from "../api";
 import { useApi } from "../hooks";
+import { EMPTY_REQUEST, RequestFields, toRequest, validRequest, type RequestForm } from "./RequestFields";
 import { Platform, Toggle, useToast } from "./ui";
 
 const RIGHTS = [
@@ -17,6 +19,8 @@ const hasFiles = (e: DragEvent | React.DragEvent) => !!e.dataTransfer?.types.inc
 /** The main entry point: paste a video link or drop a file, confirm rights, get clips. */
 export function PasteLink({ onQueued }: { onQueued?: () => void }) {
   const toast = useToast();
+  const nav = useNavigate();
+  const [ask, setAsk] = useState<RequestForm>(EMPTY_REQUEST);
   const { data: accounts } = useApi<Account[]>("/accounts");
   const [url, setUrl] = useState("");
   const [rights, setRights] = useState("own");
@@ -65,6 +69,7 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy || (!url.trim() && !file)) return;
+    if (!validRequest(ask)) { toast("err", "Write times as minutes:seconds, like 12:30"); return; }
     if (!attest) { setNudge(true); return; }   // ask, rather than a mysteriously disabled button
     setBusy(true);
     try {
@@ -74,11 +79,16 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
         setSent(0);
         upload_id = (await uploadVideo(file, setSent, upload.current.signal)).id;
       }
-      await api.post("/quick", {
-        url, upload_id, rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
+      const res = await api.post<{ video: Video; duplicate: boolean; started: boolean }>("/quick", {
+        url, upload_id, request: toRequest(ask), rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
         caption_script: hinglish ? "latin" : "native", accounts: pages, auto_publish: auto, auto_publish_top: top,
       });
-      toast("ok", "Queued. Clips will appear in Review as they're ready.");
+      if (res.duplicate && !res.started) {
+        toast("info", "You've already added this video. Use “Find more clips” to look for something specific.");
+        nav(`/videos/${res.video.id}`);
+      } else toast("ok", res.duplicate ? "You already had this video, so its transcript is reused. New clips will appear in Review."
+        : "Queued. Clips will appear in Review as they're ready.");
+      setAsk(EMPTY_REQUEST);
       setUrl("");
       setFile(null);
       setAttest(false);
@@ -122,6 +132,7 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
           {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />} Make clips
         </button>
       </div>
+      <div className="px-5 pb-5"><RequestFields value={ask} onChange={setAsk} /></div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line bg-raised/50 px-5 py-3 text-sm">
         <select className="input !w-auto !py-1.5" value={rights} onChange={(e) => setRights(e.target.value)} aria-label="Rights">
           {RIGHTS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}

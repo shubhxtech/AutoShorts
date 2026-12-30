@@ -140,6 +140,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         <div className="rounded-xl bg-raised px-3 py-2.5">
           <div className="text-[11px] uppercase tracking-wide text-mute">Predicted</div>
           <div className="mt-0.5 text-xl font-semibold">{clip.predicted_score.toFixed(1)}<span className="text-sm text-mute">/10</span></div>
+          {clip.meta?.asked_for && <div className="truncate text-xs text-dim" title={clip.meta.asked_for}>You asked for: {clip.meta.asked_for}</div>}
           {clip.predicted_views ? <div className="text-xs text-dim">≈ {fmt.n(clip.predicted_views)} views in 72h</div> : null}
         </div>
         <div className="rounded-xl bg-raised px-3 py-2.5">
@@ -147,6 +148,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           <div className="mt-0.5 text-sm">{fmt.label(stats.preset || clip.edit_preset || "clean")} · {clip.caption_style}</div>
           <div className="text-xs text-dim">{stats.framings ?? 0} reframes · {stats.zooms ?? 0} punch-ins · {(stats.cards || []).length} cards</div>
         </div>
+        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">Why this clip:</span> {clip.moment.reason}</p>}
       </div>
 
       <div className="sticky -top-5 z-10 -mx-5 flex gap-1 border-b border-line bg-surface px-5 pt-1">
@@ -353,7 +355,6 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
       </>}
 
       {tab === "checks" && <>
-      {clip.moment?.reason && <p className="rounded-xl border border-line px-3 py-2.5 text-sm text-dim">“{clip.moment.reason}”</p>}
       <div>
         <span className="label">Quality checks</span>
         <ul className="space-y-1.5 text-sm">

@@ -52,10 +52,16 @@ def _call(method: str, path: str, **kw: Any) -> Any:
     return r.json()
 
 
+def _request(about: str, count, min_seconds, max_seconds, from_seconds, to_seconds) -> dict:
+    want = {"topic": about, "count": count, "min_s": min_seconds, "max_s": max_seconds, "start_s": from_seconds,
+            "end_s": to_seconds}
+    return {k: v for k, v in want.items() if v not in (None, "")}
+
+
 def _clip(c: dict) -> dict:
     """The fields an assistant needs to talk about a clip, without transcripts and render internals."""
     return {k: c.get(k) for k in ("id", "status", "hook_text", "youtube_title", "predicted_score", "duration_s",
-                                  "video_title", "variant", "thumb_url", "url")} | {"dashboard": f"{_base()}/clips/{c.get('id')}"}
+                                  "video_id", "video_title", "variant", "thumb_url", "url")} | {"dashboard": f"{_base()}/clips/{c.get('id')}"}
 
 
 @mcp.tool()
@@ -69,16 +75,31 @@ def status() -> dict:
 
 @mcp.tool()
 def make_clips(url: str, i_own_or_have_permission: bool, rights_type: str = "own", proof_url: str = "",
-               credit_text: str = "", niche: str = "", hinglish_captions: bool = False) -> dict:
+               credit_text: str = "", niche: str = "", hinglish_captions: bool = False, about: str = "",
+               count: int | None = None, min_seconds: float | None = None, max_seconds: float | None = None,
+               from_seconds: float | None = None, to_seconds: float | None = None) -> dict:
     """Find the best moments in a long video (YouTube link or local file path) and edit them into vertical clips.
 
     Only for videos the user owns or has permission to clip: set i_own_or_have_permission only if the user said so.
     rights_type: own | licensed | creator_permission | clipping_campaign (anything but own needs proof_url).
-    Clips land in the review queue; nothing is posted.
+    about: what the clips should be about, in the user's words (e.g. "the pricing mistakes story"); empty finds the best
+    moments overall. count, min_seconds/max_seconds (clip length) and from_seconds/to_seconds (part of the video to
+    search) are optional too. Clips land in the review queue; nothing is posted.
     """
     return _call("POST", "/quick", json={"url": url, "attest": i_own_or_have_permission, "rights_type": rights_type,
                                          "proof_url": proof_url, "credit_text": credit_text, "niche": niche,
-                                         "caption_script": "latin" if hinglish_captions else "native"})
+                                         "caption_script": "latin" if hinglish_captions else "native",
+                                         "request": _request(about, count, min_seconds, max_seconds, from_seconds,
+                                                             to_seconds)})
+
+
+@mcp.tool()
+def find_more_clips(video_id: int, about: str = "", count: int | None = None, min_seconds: float | None = None,
+                    max_seconds: float | None = None, from_seconds: float | None = None,
+                    to_seconds: float | None = None) -> dict:
+    """Look for more clips in a video AutoShorts already processed (existing clips stay). Same options as make_clips."""
+    return _call("POST", f"/videos/{video_id}/find",
+                 json=_request(about, count, min_seconds, max_seconds, from_seconds, to_seconds))
 
 
 @mcp.tool()

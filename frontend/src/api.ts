@@ -18,7 +18,8 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
     let msg = res.statusText;
     try {
       const j = await res.json();
-      msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      msg = typeof j.detail === "string" ? j.detail
+        : Array.isArray(j.detail) ? j.detail.map((d: any) => String(d.msg || "").replace(/^Value error, /, "")).join(". ") : JSON.stringify(j.detail);
     } catch {
       /* not json */
     }
@@ -130,7 +131,7 @@ export type Video = {
   id: number; source_id: number; title: string; channel: string; url: string; thumbnail: string; external_id: string;
   published_at: string | null; duration_s: number; view_count: number; viral_score: number; velocity: number;
   status: string; progress: number; stage_message: string; error: string; source_name: string; rights: Rights;
-  clip_counts: Record<string, number>; created_at: string; updated_at: string; moments?: any[]; transcript_path?: string; language?: string;
+  clip_counts: Record<string, number>; created_at: string; updated_at: string; moments?: any[]; request?: import("./components/RequestFields").ClipRequest; transcript_path?: string; language?: string;
 };
 
 export type Comment = {

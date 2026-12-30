@@ -128,6 +128,7 @@ def _process_video(ctx: JobContext, p: dict) -> None:
     except rights.RightsError as exc:
         _set(vid, status="skipped", error=f"rights: {exc}")
         raise
+    _set(vid, error="")
     work = paths().work / str(vid)
     work.mkdir(parents=True, exist_ok=True)
 
@@ -149,10 +150,11 @@ def _process_video(ctx: JobContext, p: dict) -> None:
             dup = s.exec(select(Video).where(Video.content_hash == h, Video.id != vid,
                                              Video.status.in_(("ready", "rendering")))).first()
         if dup:
-            _set(vid, status="skipped", error=f"duplicate of video #{dup.id}", file_path=str(path), content_hash=h)
+            _set(vid, status="skipped", error=f"You already added this video as “{dup.title[:60]}” (#{dup.id}). "
+                                             "Open that one and use “Find more clips”.", file_path=str(path), content_hash=h)
             return
         pr = probe(path)
-        video = _set(vid, file_path=str(path), content_hash=h, duration_s=pr.duration or video.duration_s,
+        video = _set(vid, file_path=str(path), source_deleted=False, content_hash=h, duration_s=pr.duration or video.duration_s,
                      width=pr.width, height=pr.height, fps=pr.fps, title=video.title or path.stem,
                      description=video.description, channel=video.channel, view_count=video.view_count)
 
@@ -208,12 +210,20 @@ def _process_video(ctx: JobContext, p: dict) -> None:
 
     # 4. Mine moments (local LLM)
     _set(vid, status="mining")
+    from . import llm
     from .mining.miner import mine
+    from .mining.request import ClipRequest
 
     moments = mine(video, src, stage("finding viral moments", 0.55, 0.95))
     if not moments:
-        _set(vid, status="ready", error="no strong moments found")
-        events.emit("clips_ready", f"No strong moments in “{video.title[:60]}”", level="warning", video_id=vid)
+        asked = ClipRequest.model_validate(video.request or {})
+        with session() as s:
+            have = len(s.exec(select(Clip).where(Clip.video_id == vid)).all())
+        msg = f"No {'more ' if have else ''}clips{asked.describe()} in this video" if asked.saved() or have else "No strong moments found"
+        if asked.topic and not llm.available():
+            msg += ". The language model isn't running, so only the exact words were searched"
+        _set(vid, status="ready", error=msg, progress=1.0, stage_message="")
+        events.emit("clips_ready", msg, f"“{video.title[:70]}”", level="warning", video_id=vid)
         return
 
     # 5. Precise word timing for the chosen clips (captions on the word, cuts between syllables)
@@ -353,8 +363,13 @@ def _finish_video_if_done(video_id: int) -> None:
             return
         clips = s.exec(select(Clip).where(Clip.video_id == video_id)).all()
         video = s.get(Video, video_id)
+        # "Find more clips" adds a batch: only the new clips are announced and auto-posted, not the ones already there.
+        batch = {m.id: int((m.meta or {}).get("batch") or 0) for m in s.exec(select(Moment).where(Moment.video_id == video_id)).all()}
     passed = sum(1 for c in clips if c.status == "review")
     _set(video_id, status="ready", progress=1.0, stage_message=f"{len(clips)} clips, {passed} passed checks")
+    newest = max(batch.values(), default=0)
+    clips = [c for c in clips if batch.get(c.moment_id, 0) == newest]
+    passed = sum(1 for c in clips if c.status == "review")
     with session() as s:
         src = s.get(Source, video.source_id)
     if src and src.auto_publish and not settings.get("automation_paused"):

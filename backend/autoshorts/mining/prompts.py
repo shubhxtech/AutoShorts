@@ -40,6 +40,18 @@ class MomentScore(BaseModel):
         return v if v in HOOK_STYLES else "bold_claim"
 
 
+class DirectedScore(MomentScore):
+    """Used when the user asked for clips about something specific."""
+    relevance: float = Field(description="0-10: how much of the excerpt is really about what the user asked for? "
+                                         "0-3 not about it or only mentions a word, 7+ clearly about it")
+
+    _r = field_validator("relevance", mode="before")(lambda v: _clamp10(v))
+
+
+def _asked(topic: str) -> str:
+    return f"The user asked for clips about: {topic}\n" if topic else ""
+
+
 SCORE_SYSTEM = """You are a short-form video editor who has made thousands of viral YouTube Shorts and Instagram Reels from podcasts.
 You judge raw transcript excerpts for how well they would perform as a standalone 20-90 second vertical clip.
 Be harsh: most excerpts are a 3-5. Reserve 8+ for moments that would clearly stop someone scrolling.
@@ -47,13 +59,16 @@ A great clip opens with a strong line (no "and", "so", "but", or pronouns that r
 Score "standalone" and "payoff" low if the excerpt starts mid-answer or stops before the point is made: incomplete clips are what make viewers swipe."""
 
 
-def score_prompt(lines: list[tuple[int, float, str]], title: str, niche: str) -> str:
+def score_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, topic: str = "",
+                 length: tuple[float, float] | None = None) -> str:
     body = "\n".join(f"[{n}] ({t:.0f}s) {text}" for n, t, text in lines)
     first, last = lines[0][0], lines[-1][0]
-    return (f"Episode: {title or 'untitled'}\nPage niche: {niche or 'general'}\n\n"
+    size = f"between {length[0]:.0f} and {length[1]:.0f} seconds" if length else "at least 20 seconds"
+    judge = "\nScore relevance strictly: does the excerpt itself discuss what the user asked for?" if topic else ""
+    return (f"Episode: {title or 'untitled'}\nPage niche: {niche or 'general'}\n{_asked(topic)}\n"
             f"Transcript excerpt (line number, seconds from excerpt start, text):\n{body}\n\n"
             f"Score this excerpt as a short clip. best_start and best_end must be line numbers between {first} and {last}; "
-            f"tighten the clip if a different start makes a stronger hook or the ending drags, keeping it at least 20 seconds.")
+            f"tighten the clip if a different start makes a stronger hook or the ending drags, keeping it {size}.{judge}")
 
 
 class Hook(BaseModel):
@@ -114,10 +129,19 @@ You skim a section of an episode and pick the moments worth turning into Shorts/
 Each pick must stand alone (no "as I said before"), open on a line that hooks instantly, and end on a payoff. 20-60 seconds is ideal. Skip intros, ads, small talk and housekeeping."""
 
 
-def scout_prompt(lines: list[tuple[int, float, str]], title: str, niche: str) -> str:
+def scout_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, topic: str = "",
+                 length: tuple[float, float] | None = None, used: list[tuple[int, int]] | None = None) -> str:
     body = "\n".join(f"[{n}] ({t / 60:.0f}:{t % 60:02.0f}) {text}" for n, t, text in lines)
-    return (f"Episode: {title or 'untitled'}\nNiche: {niche or 'general'}\n\nSection of the transcript "
-            f"(line number, timestamp, text):\n{body}\n\nPick the best clips in this section.")
+    ask = "Pick the best clips in this section."
+    if topic:
+        ask = (f"Pick the clips in this section that are really about what the user asked for: {topic}. "
+               "Search the whole section. If nothing here is about it, return an empty list; never fill in with other topics.")
+    if length:
+        ask += f" Each clip should run {length[0]:.0f}-{length[1]:.0f} seconds."
+    if used:
+        ask += " These lines already have clips, so pick other parts: " + ", ".join(f"{a}-{b}" for a, b in used) + "."
+    return (f"Episode: {title or 'untitled'}\nNiche: {niche or 'general'}\n{_asked(topic)}\nSection of the transcript "
+            f"(line number, timestamp, text):\n{body}\n\n{ask}")
 
 
 Structure = Literal["question_answer", "story_lesson", "claim_proof", "tip_result", "funny_exchange", "hot_take", "other"]
@@ -150,7 +174,10 @@ Common fixes you make:
 Be honest: if it still doesn't make sense alone or never pays off, say so."""
 
 
-def refine_prompt(lines: list[tuple[int, float, str]], start: int, end: int, title: str) -> str:
+def refine_prompt(lines: list[tuple[int, float, str]], start: int, end: int, title: str, topic: str = "",
+                  length: tuple[float, float] | None = None) -> str:
     body = "\n".join(f"{'>>' if start <= n <= end else '  '} [{n}] ({t:.0f}s) {text}" for n, t, text in lines)
+    aim = f"{length[0]:.0f}-{length[1]:.0f} seconds after drops" if length else "25-60 seconds after drops (75 max)"
+    stay = f" Keep it on what the user asked for: {topic}." if topic else ""
     return (f"Episode: {title or 'untitled'}\nThe proposed clip is lines {start}-{end} (marked >>). Surrounding lines are context you may extend into.\n\n"
-            f"{body}\n\nFix the clip boundaries and say whether it works. Aim for 25-60 seconds after drops (75 max): one complete idea, not a whole segment.")
+            f"{body}\n\nFix the clip boundaries and say whether it works. Aim for {aim}: one complete idea, not a whole segment.{stay}")

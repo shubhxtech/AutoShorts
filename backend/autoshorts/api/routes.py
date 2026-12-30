@@ -20,6 +20,7 @@ from ..db import get_session, save
 from ..jobs.queue import cancel as cancel_job
 from ..jobs.queue import enqueue, run_now
 from ..media import probe
+from ..mining.request import ClipRequest
 from ..models import (
     RIGHTS_TYPES,
     SOURCE_KINDS,
@@ -291,6 +292,7 @@ class QuickIn(BaseModel):
     auto_publish_top: int = 3
     cta_keyword: str = ""
     preset: str = ""
+    request: ClipRequest = ClipRequest()     # what the clips should be about, how long, how many, from which part
 
 
 def _quick_meta(url: str) -> dict:
@@ -356,12 +358,18 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
     existing = s.exec(select(Video).where(Video.url == (str(local) if is_file else url),
                                           col(Video.status).notin_(("deleted", "canceled", "failed")))).first()
     if existing:
+        started = True
         if existing.status in ("discovered", "skipped"):
-            existing.status = "queued"
+            existing.status, existing.error, existing.request = "queued", "", body.request.saved()
             save(existing, s)
             enqueue("process_video", {"video_id": existing.id}, priority=10, dedupe_key=f"process:{existing.id}")
+        elif existing.status == "ready" and body.request.saved():
+            find_more(existing.id, body.request, s)       # already have it: look for what you asked for this time
+        else:
+            started = False
+        s.refresh(existing)
         return {"source": _source_out(s.get(Source, existing.source_id), s), "video": _video_out(existing, s),
-                "duplicate": True}
+                "duplicate": True, "started": started}
     meta = {} if is_file else _quick_meta(url)
     proof_notes = body.proof_notes or f"Rights confirmed by the account owner in the dashboard on {utcnow():%Y-%m-%d}"
     kind = "direct_url" if is_file else ("youtube_video" if ("youtube.com" in url or "youtu.be" in url) else "direct_url")
@@ -387,9 +395,9 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                        url=str(local) if is_file else url, title=title,
                        channel=meta.get("channel", ""), thumbnail=meta.get("thumbnail", ""),
                        duration_s=float(meta.get("duration") or 0), view_count=int(meta.get("views") or 0),
-                       status="queued"), s)
+                       request=body.request.saved(), status="queued"), s)
     enqueue("process_video", {"video_id": video.id}, priority=10, dedupe_key=f"process:{video.id}")
-    return {"source": _source_out(src, s), "video": _video_out(video, s)}
+    return {"source": _source_out(src, s), "video": _video_out(video, s), "duplicate": False, "started": True}
 
 
 # ---------------------------------------------------------------- videos / episodes
@@ -523,10 +531,29 @@ def cancel_video(vid: int, s: Session = Depends(get_session)):
     return {"ok": True, "jobs_canceled": n}
 
 
+@router.post("/videos/{vid}/find")
+def find_more(vid: int, body: ClipRequest, s: Session = Depends(get_session)):
+    """Find more clips in a video you've already processed. Reuses the transcript and keeps every existing clip."""
+    v = s.get(Video, vid)
+    if not v:
+        raise HTTPException(404)
+    if v.status in ("queued", "downloading", "transcribing", "analyzing", "mining", "rendering"):
+        raise HTTPException(409, "This video is still being processed. Try again when it's done.")
+    if v.external_id.startswith("faceless:"):
+        raise HTTPException(400, "Faceless videos are made from a script, so there's nothing more to find in them")
+    rights.require(s.get(Source, v.source_id))
+    v.status, v.error, v.progress, v.request = "queued", "", 0, body.saved()
+    v.stage_message = "looking for more clips"
+    save(v, s)
+    enqueue("process_video", {"video_id": vid}, priority=9, dedupe_key=f"process:{vid}")
+    return {"ok": True}
+
+
 class RemineIn(BaseModel):
     retranscribe: bool = False
     language: str | None = None          # auto | en | hi
     caption_script: str | None = None    # native (Devanagari) | latin (Hinglish)
+    request: ClipRequest | None = None   # None keeps what was asked for before
 
 
 @router.post("/videos/{vid}/remine")
@@ -564,6 +591,8 @@ def remine_video(vid: int, body: RemineIn | None = None, s: Session = Depends(ge
     s.commit()
     v = s.get(Video, vid)
     v.status, v.error, v.stage_message = "queued", "", "finding clips again"
+    if body.request is not None:
+        v.request = body.request.saved()
     save(v, s)
     enqueue("process_video", {"video_id": vid}, priority=9, dedupe_key=f"process:{vid}")
     return {"ok": True}

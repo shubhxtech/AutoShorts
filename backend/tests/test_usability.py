@@ -174,6 +174,154 @@ def test_mistyped_paths_and_bare_links():
             _as_link(bad)
 
 
+# ---------------------------------------------------------------- clips about what you asked for
+
+@pytest.fixture
+def talk(tmp_path):
+    """A ten-minute talk: sentences 40-51 are about sailing, everything else about budgets."""
+    import json
+
+    from conftest import make_words
+
+    from autoshorts.understand.transcribe import build_sentences
+
+    lines = [("Sailing across the ocean taught me how the wind decides everything." if 40 <= i < 52 else
+              "Most people never check the monthly budget until it is too late.") for i in range(120)]
+    words = make_words(" ".join(lines), dur=0.35, gap=0.05, pauses={i * 11 + 10: 0.5 for i in range(120)})
+    sents = build_sentences(words)
+    assert len(sents) == 120
+    for i, x in enumerate(sents):
+        x["i"] = i
+    (tmp_path / "t.json").write_text(json.dumps({"words": words, "language": "en"}))
+    (tmp_path / "l.json").write_text(json.dumps({"sentences": sents, "duration": sents[-1]["e"]}))
+    return make_video(status="ready", transcript_path=str(tmp_path / "t.json"), timeline_path=str(tmp_path / "l.json"),
+                      duration_s=sents[-1]["e"]), sents
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    """Answers the way a sensible model would, from the text in each prompt. Records the prompts."""
+    import re
+
+    from autoshorts.mining.prompts import MomentScore, Refined, ScoutResult
+
+    seen = []
+
+    def answer(schema, system, users, **kw):
+        out = []
+        for u in users:
+            seen.append((schema.__name__, u))
+            lines = [int(n) for n in re.findall(r"\[(\d+)\]", u)]
+            sail = [int(n) for n in re.findall(r"\[(\d+)\] \([^)]*\) Sailing", u)]
+            topic = "asked for clips about: sailing" in u
+            if schema is ScoutResult:
+                picks = [{"start_line": sail[0], "end_line": sail[-1], "why": "x"}] if topic and sail else []
+                out.append(ScoutResult(picks=picks))
+            elif issubclass(schema, MomentScore):
+                extra = {"relevance": 10 * len(sail) / len(lines)} if topic else {"relevance": 0}
+                out.append(schema(hook=8, standalone=8, emotion=7, surprise=7, value=7, payoff=8, quotable=7,
+                                  best_start=lines[0], best_end=lines[-1], reason="A clear story", **extra))
+            elif schema is Refined:
+                a, b = map(int, re.search(r"clip is lines (\d+)-(\d+)", u).groups())
+                out.append(Refined(start_line=a, end_line=b, makes_sense_alone=True, complete=True, opening_hook=8))
+            else:
+                out.append(None)                  # packaging falls back to templates
+        return out
+
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "structured_many", answer)
+    monkeypatch.setattr(llm, "unload", lambda: None)
+    return seen
+
+
+def _mine(video, **request):
+    from autoshorts.mining.miner import mine
+
+    video.request = request
+    with session() as s:
+        src = s.get(Source, video.source_id)
+    return mine(video, src, lambda *a: None)
+
+
+def test_topic_gives_only_clips_about_it(talk, fake_llm):
+    video, sents = talk
+    found = _mine(video, topic="sailing", min_s=15, max_s=30)
+    assert found and all("Sailing" in m.text for m in found)
+    assert all(m.text.count("Sailing") >= m.text.count("budget") for m in found)
+    assert all(m.end_s - m.start_s <= 33 for m in found)
+    assert found[0].meta["asked_for"] == "sailing" and found[0].reason == "A clear story"
+    kinds = {k for k, u in fake_llm if "asked for clips about: sailing" in u}
+    assert {"ScoutResult", "DirectedScore"} <= kinds                       # guides both passes
+
+
+def test_nothing_on_topic_gives_nothing_rather_than_filler(talk, fake_llm):
+    assert _mine(talk[0], topic="volcanoes") == []
+
+
+def test_topic_without_the_llm_matches_words_only(talk, monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda: False)
+    monkeypatch.setattr(llm, "unload", lambda: None)
+    found = _mine(talk[0], topic="the clip about sailing", count=2)
+    assert found and all("Sailing" in m.text and m.meta["no_llm"] for m in found)
+    assert _mine(talk[0], topic="volcanoes") == []
+
+
+def test_count_and_time_range(talk, fake_llm):
+    video, sents = talk
+    found = _mine(video, count=2, start_s=300, end_s=480)
+    assert len(found) == 2 and all(m.start_s >= 299 and m.end_s <= 481 for m in found)
+
+
+def test_find_more_keeps_existing_clips_and_avoids_them(talk, fake_llm):
+    from sqlmodel import select
+
+    from autoshorts.models import Clip, Moment
+
+    video, _ = talk
+    first = _mine(video, count=3)
+    for m in first:
+        save(Clip(moment_id=m.id, video_id=video.id, source_id=video.source_id, variant="A", status="review"))
+    more = _mine(video, count=3)
+    assert len(more) == 3 and all(m.meta["batch"] == 1 for m in more)
+    for a in first:
+        for b in more:
+            assert min(a.end_s, b.end_s) - max(a.start_s, b.start_s) <= 0.31 * min(a.end_s - a.start_s, b.end_s - b.start_s)
+    # The second batch has no clips yet, as after a crash: trying again replaces it instead of doubling it.
+    again = _mine(video, count=3)
+    with session() as s:
+        ids = {m.id for m in s.exec(select(Moment).where(Moment.video_id == video.id)).all()}
+    assert ids == {m.id for m in first} | {m.id for m in again}
+
+
+def test_find_more_api_saves_the_request(api):
+    v = make_video(status="ready")
+    bad = api.post(f"/api/videos/{v.id}/find", json={"min_s": 60, "max_s": 30})
+    assert bad.status_code == 422 and "shorter" in bad.text
+    assert api.post(f"/api/videos/{v.id}/find", json={"topic": " his  first job ", "count": 4}).status_code == 200
+    out = api.get(f"/api/videos/{v.id}").json()
+    assert out["request"] == {"topic": "his first job", "count": 4} and out["status"] == "queued"
+    assert api.post(f"/api/videos/{v.id}/find", json={}).status_code == 409          # already on it
+    api.post(f"/api/videos/{v.id}/cancel")
+
+
+def test_adding_a_known_link_again_searches_it_instead(api):
+    v = make_video(status="ready", url="https://example.com/known")
+    ask = {"url": "https://example.com/known", "attest": True}
+    assert api.post("/api/quick", json=ask).json()["started"] is False
+    res = api.post("/api/quick", json={**ask, "request": {"topic": "pricing"}}).json()
+    assert res["duplicate"] and res["started"] and res["video"]["request"] == {"topic": "pricing"}
+    api.post(f"/api/videos/{v.id}/cancel")
+
+
+def test_request_lengths_make_sense_when_only_one_is_given():
+    from autoshorts.mining.request import ClipRequest
+
+    assert ClipRequest().length is None
+    for r in (ClipRequest(max_s=15), ClipRequest(min_s=100), ClipRequest(min_s=30), ClipRequest(max_s=60)):
+        lo, hi = r.length
+        assert 5 <= lo < hi <= 180
+
+
 # ---------------------------------------------------------------- setup check
 
 def test_doctor_prints_the_exact_fix(monkeypatch):
