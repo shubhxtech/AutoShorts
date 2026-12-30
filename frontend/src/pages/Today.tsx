@@ -1,25 +1,34 @@
 import { Link } from "react-router-dom";
 import {
-  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Clapperboard, MessageSquare, Wand2, X,
+  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Clapperboard, MessageSquare, RotateCcw, Wand2, X,
 } from "lucide-react";
-import { api, fmt, type Account, type EventItem, type Post, type Summary, type Video } from "../api";
+import { api, fmt, type Account, type EventItem, type Health, type Post, type Summary, type Video } from "../api";
 import { useApi } from "../hooks";
 import { PasteLink } from "../components/PasteLink";
 import { PipelineSteps } from "../components/charts";
-import { Card, LevelIcon, Page, Platform, StatusPill } from "../components/ui";
+import { Card, LevelIcon, Page, Platform, StatusPill, useToast } from "../components/ui";
 
 const BUSY = "queued,downloading,transcribing,analyzing,mining,rendering";
 
 type Insights = { funnel: { label: string; value: number; note?: string }[]; pass_rate: number; avg_duration: number };
 
+const isFaceless = (v: Video) => v.external_id?.startsWith("faceless:");
+const videoLink = (v: Video) => (isFaceless(v) ? `/faceless/${v.id}` : `/videos/${v.id}`);
+
 /** Home: start something, see what needs you, what's running, and what's posting next. Charts live in Analytics. */
 export default function Today({ summary }: { summary: Summary | null }) {
+  const toast = useToast();
   const { data: events, reload: reloadEvents } = useApi<EventItem[]>("/events?limit=6", 10000);
   const { data: working, reload } = useApi<Video[]>(`/videos?status=${BUSY}`, 4000);
+  const { data: stuck, reload: reloadStuck } = useApi<Video[]>("/videos?status=failed,skipped&limit=20", 8000);
+  const { data: health } = useApi<Health>("/health", 30000);
   const { data: posts } = useApi<Post[]>("/posts?days=14", 15000);
   const { data: accounts } = useApi<Account[]>("/accounts");
   const { data: ins } = useApi<Insights>("/insights?days=14", 30000);
   const s = summary;
+  const weekAgo = Date.now() - 7 * 86400000;
+  const failed = (stuck || []).filter((v) => v.error && new Date(v.updated_at).getTime() > weekAgo);
+  const llm = health?.checks.find((c) => c.name === "local LLM" && !c.ok);
   const next = (posts || []).filter((p) => p.status === "scheduled")
     .sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at)).slice(0, 4);
   const needs = [
@@ -48,6 +57,40 @@ export default function Today({ summary }: { summary: Summary | null }) {
         )}
       </div>
 
+      {llm && (
+        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-5 py-3.5 text-sm">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0 text-warn" />
+          <div>
+            <div className="font-medium">The language model isn't running, so clips are picked by simple rules</div>
+            <div className="mt-0.5 text-dim">{llm.detail}. {llm.fix}</div>
+            {llm.command && <code className="mt-1 block select-all text-xs">{llm.command}</code>}
+          </div>
+        </div>
+      )}
+
+      {!!failed.length && (
+        <Card title={`Didn't work · ${failed.length}`} className="mt-5" pad={false}>
+          <ul className="divide-y divide-line">
+            {failed.map((v) => (
+              <li key={v.id} className="flex items-center gap-4 px-5 py-3">
+                <AlertTriangle size={16} className="shrink-0 text-bad" />
+                <div className="min-w-0 flex-1">
+                  <Link to={videoLink(v)} className="block truncate text-sm font-medium hover:underline">{v.title || v.url}</Link>
+                  <div className="line-clamp-2 text-xs text-dim" title={v.error}>{v.error}</div>
+                </div>
+                {isFaceless(v) ? <Link to={videoLink(v)} className="btn-outline !py-1.5 text-xs">Open</Link> : (
+                  <button className="btn-outline !py-1.5 text-xs" onClick={async () => {
+                    try { await api.post(`/videos/${v.id}/process`); reload(); reloadStuck(); } catch (e) { toast("err", (e as Error).message); }
+                  }}><RotateCcw size={13} /> Retry</button>
+                )}
+                <button className="btn-ghost !p-1.5 text-mute" title="Dismiss" aria-label="Dismiss"
+                  onClick={async () => { await api.post(`/videos/${v.id}/skip`); reloadStuck(); }}><X size={15} /></button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {/* in progress */}
       {!!working?.length && (
         <Card title={`In progress · ${working.length}`} className="mt-5" pad={false}>
@@ -57,7 +100,7 @@ export default function Today({ summary }: { summary: Summary | null }) {
                 {v.thumbnail ? <img src={v.thumbnail} className="h-10 w-16 rounded-md object-cover" alt="" /> : <div className="h-10 w-16 rounded-md bg-hover" />}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <Link to={v.external_id?.startsWith("faceless:") ? `/faceless/${v.id}` : `/videos/${v.id}`} className="truncate text-sm font-medium hover:underline">{v.title || "Fetching video…"}</Link>
+                    <Link to={videoLink(v)} className="truncate text-sm font-medium hover:underline">{v.title || "Fetching video…"}</Link>
                     <StatusPill status={v.status} />
                   </div>
                   <div className="mt-1.5 flex items-center gap-3">

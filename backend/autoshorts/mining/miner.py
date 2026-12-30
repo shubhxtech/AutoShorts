@@ -367,7 +367,8 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
             emphasis=creative.emphasis, emoji=creative.emoji,
             meta={"youtube_title": creative.youtube_title, "youtube_description": creative.youtube_description,
                   "tags": creative.tags, "instagram_caption": creative.instagram_caption,
-                  "hashtags": creative.hashtags, "drop": drop_ranges, "structure": edit_["structure"]},
+                  "hashtags": creative.hashtags, "drop": drop_ranges, "structure": edit_["structure"],
+                  **({} if use_llm else {"no_llm": True})},
             features=features, status="selected",
         )
         m.predicted_score = predict_moment(m)
@@ -402,7 +403,7 @@ def _clean_creative(c: Creative, words: list[dict], sents: list[dict], lo: int, 
     if not hooks:
         hooks = [Hook(text=sents[lo]["text"][:60], style="bold_claim")]
     c.hooks = hooks[:5]
-    c.hashtags = [re.sub(r"[^\w]", "", h.lstrip("#")) for h in c.hashtags if h.strip("# ")][:15]
+    c.hashtags = [re.sub(r"[^\w\u0900-\u097F]", "", h.lstrip("#")) for h in c.hashtags if h.strip("# ")][:15]
     c.tags = [t.strip() for t in c.tags if t.strip()][:12]
     c.youtube_title = c.youtube_title.strip()[:95]
     return c

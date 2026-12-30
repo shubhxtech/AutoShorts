@@ -18,6 +18,7 @@ import json
 import re
 import threading
 import time
+from importlib.util import find_spec
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -40,40 +41,70 @@ def backend() -> str:
     b = (settings.get("llm_backend") or "auto").lower()
     if b in ("mlx", "server"):
         return b
-    try:
-        import mlx_lm  # noqa: F401
-        return "mlx"
-    except ImportError:
-        return "server"
+    return "mlx" if _has_mlx() else "server"
+
+
+def _has_mlx() -> bool:
+    # Look without importing: the web server asks this too, and importing MLX there would load Metal for nothing.
+    return find_spec("mlx_lm") is not None
 
 
 def available() -> bool:
+    return status()["ok"]
+
+
+def status() -> dict:
+    """Can the LLM be used right now, and if not, what exactly fixes it: {ok, detail, fix, command}."""
+    def no(detail: str, fix: str, command: str = "") -> dict:
+        return {"ok": False, "detail": detail, "fix": fix, "command": command}
+
     if not settings.get("llm_enabled"):
-        return False
-    if backend() == "server":
-        return _server_up()
-    try:
-        import mlx_lm  # noqa: F401
-    except ImportError:
-        return False
-    return True
+        return no("turned off in Settings", "Turn on “Use the local LLM” in Settings.")
+    if backend() == "mlx":
+        if not _has_mlx():
+            return no("mlx-lm is not installed", "Reinstall AutoShorts, or pick a local server such as Ollama in Settings.")
+        return {"ok": True, "detail": settings.get("llm_model"), "fix": "", "command": ""}
+    url, model = settings.get("llm_server_url"), settings.get("llm_server_model")
+    models = _server_models()
+    in_docker = "//ollama:" in url                       # the bundled docker-compose.yml
+    pull = f"docker compose exec ollama ollama pull {model}" if in_docker else f"ollama pull {model}"
+    if models is None and in_docker:
+        return no(f"the Ollama container isn't answering at {url}", "Start it from the AutoShorts folder.",
+                  "docker compose up -d ollama")
+    if models is None:
+        return no(f"no LLM server is answering at {url}",
+                  "Install and start Ollama (ollama.com/download), then download the model.", pull)
+    if not _has_model(model, models):
+        return no(f"the server at {url} is running, but the model “{model}” isn't installed",
+                  "Download the model (it may still be downloading), or pick an installed one in Settings.", pull)
+    return {"ok": True, "detail": f"{model} via {url}", "fix": "", "command": ""}
 
 
-_server_check = {"at": 0.0, "ok": False}
+_server_check: dict = {"at": 0.0, "url": "", "models": None}
 
 
-def _server_up() -> bool:
+def _server_models() -> list[dict] | None:
+    """What the local server offers, or None when it isn't answering. Cached briefly: this is asked before every call."""
     import httpx
 
-    if time.time() - _server_check["at"] < 20:
-        return _server_check["ok"]
+    url = settings.get("llm_server_url").rstrip("/")
+    if _server_check["url"] == url and time.time() - _server_check["at"] < 20:
+        return _server_check["models"]
     try:
-        r = httpx.get(settings.get("llm_server_url").rstrip("/") + "/models", timeout=3)
-        ok = r.status_code == 200
+        r = httpx.get(url + "/models", timeout=3)
+        models = (r.json().get("data") or []) if r.status_code == 200 else None
     except Exception:
-        ok = False
-    _server_check.update(at=time.time(), ok=ok)
-    return ok
+        models = None
+    _server_check.update(at=time.time(), url=url, models=models)
+    return models
+
+
+def _has_model(name: str, models: list[dict]) -> bool:
+    # llama.cpp serves the one model it was started with, whatever name the request uses.
+    if any(m.get("owned_by") == "llamacpp" for m in models):
+        return True
+    ids = {str(m.get("id", "")).lower() for m in models}
+    return name.lower() in ids or f"{name.lower()}:latest" in ids
 
 
 def _server_complete(system: str, user: str, max_tokens: int, temperature: float, json_mode: bool) -> str:
@@ -168,7 +199,7 @@ def _prompt(tokenizer, system: str, user: str) -> str:
 def complete(system: str, user: str, *, max_tokens: int = 1500, temperature: float = 0.4,
              model: str | None = None, json_mode: bool = False) -> str:
     if not available():
-        raise LLMUnavailable("local LLM is disabled, or no backend is running (install Ollama, or mlx-lm on Apple Silicon)")
+        raise LLMUnavailable("local LLM: " + status()["detail"])
     if backend() == "server":
         with _lock:
             return _strip_thinking(_server_complete(system, user, max_tokens, temperature, json_mode))
@@ -265,7 +296,7 @@ def complete_many(items: list[tuple[str, str]], *, max_tokens: int = 1500, tempe
     if not items:
         return []
     if not available():
-        raise LLMUnavailable("local LLM is disabled, or no backend is running")
+        raise LLMUnavailable("local LLM: " + status()["detail"])
     if backend() == "server":
         from concurrent.futures import ThreadPoolExecutor
 

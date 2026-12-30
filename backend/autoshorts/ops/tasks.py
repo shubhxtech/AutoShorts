@@ -100,11 +100,19 @@ def disk_usage() -> dict:
             "work_mb": round(size(paths().work) / 1e6), "disk_free_gb": round(free / 1e9, 1)}
 
 
+def _downloaded(repo: str) -> bool:
+    import os
+
+    cache = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
+    return Path(repo).exists() or (cache / ("models--" + repo.replace("/", "--"))).exists()
+
+
 def health() -> dict:
     checks = []
 
-    def add(name, ok, detail="", level="error"):
-        checks.append({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level})
+    def add(name, ok, detail="", level="error", fix="", command=""):
+        checks.append({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level,
+                       "fix": "" if ok else fix, "command": "" if ok else command})
 
     try:
         ffmpeg_bin()
@@ -113,7 +121,11 @@ def health() -> dict:
         hw = [e.split("_")[1] for e in HW_ENCODERS if encoder_works(e)]
         add("ffmpeg", True, ("hardware encoding: " + ", ".join(hw)) if hw else "software encoding (libx264)")
     except RuntimeError as exc:
-        add("ffmpeg", False, str(exc))
+        import sys
+
+        add("ffmpeg", False, str(exc), fix="Install ffmpeg, then restart AutoShorts.",
+            command={"darwin": "brew install ffmpeg", "win32": "winget install Gyan.FFmpeg"}.get(
+                sys.platform, "sudo apt install ffmpeg"))
     hb = settings.get("worker_heartbeat")
     alive = False
     if hb:
@@ -121,25 +133,26 @@ def health() -> dict:
             alive = (utcnow() - datetime.fromisoformat(hb)).total_seconds() < 60
         except ValueError:
             pass
-    add("worker", alive, "running" if alive else "not running: start with `autoshorts up`")
+    add("worker", alive, "running" if alive else "not running, so nothing gets processed",
+        fix="Quit AutoShorts and open it again, or start it from a terminal.", command="autoshorts up")
     try:
         from ..understand.transcribe import _engine
 
         eng = _engine()
         add("transcription", True, f"{settings.get('whisper_model').split('/')[-1]} ({'MLX' if 'mlx' in eng.__name__ else 'faster-whisper'})")
     except RuntimeError as exc:
-        add("transcription", False, str(exc))
+        add("transcription", False, str(exc), fix="Install a transcription engine, then restart AutoShorts.",
+            command="pip install faster-whisper")
     from .. import llm
 
-    if llm.backend() == "server":
-        ok = llm.available()
-        add("local LLM", ok, f"{settings.get('llm_server_model')} via {settings.get('llm_server_url')}" if ok else
-            "no local LLM server running: install Ollama and run `ollama pull qwen3:8b`", level="warning")
-    else:
-        add("local LLM", llm.available(), settings.get("llm_model") if llm.available() else "disabled or mlx-lm missing",
-            level="warning")
+    st = llm.status()
+    detail = st["detail"]
+    if st["ok"] and llm.backend() == "mlx" and not _downloaded(detail):
+        detail += " (downloads with your first video)"
+    add("local LLM", st["ok"], detail, level="warning", fix=st["fix"], command=st["command"])
     du = disk_usage()
-    add("disk", du["disk_free_gb"] > 10, f"{du['disk_free_gb']} GB free", level="warning")
+    add("disk", du["disk_free_gb"] > 10, f"{du['disk_free_gb']} GB free", level="warning",
+        fix="Free up some space. Models and a long video together need about 10 GB.")
     with session() as s:
         accounts = s.exec(select(Account).where(Account.active == True)).all()  # noqa: E712
         failed_posts = s.exec(select(Post).where(Post.status == "failed")).all()

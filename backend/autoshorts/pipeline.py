@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -98,12 +99,20 @@ def _set(video_id: int, **kw) -> Video:
 def process_video(ctx: JobContext, p: dict) -> None:
     try:
         _process_video(ctx, p)
+    except rights.RightsError:
+        raise                                  # already explained on the video
     except Exception as exc:
-        # Show the failure on the video itself (the job will retry if it has attempts left).
-        msg = f"{type(exc).__name__}: {exc}"
-        if "Failed to resolve" in msg or "nodename nor servname" in msg:
-            msg = "No internet connection while downloading; will retry automatically."
-        _set(p["video_id"], status="failed", error=msg[:500])
+        # Show the failure on the video itself, and whether another try is already on its way.
+        msg = str(exc).strip() or type(exc).__name__
+        if any(x in msg for x in ("Failed to resolve", "nodename nor servname", "Name or service not known", "getaddrinfo failed")):
+            msg = "No internet connection while downloading"
+        msg = re.sub(r"\x1b\[[0-9;]*m", "", msg)[:500]          # yt-dlp colours its errors
+        if ctx.job.attempts < ctx.job.max_attempts:
+            _set(p["video_id"], status="queued", error=msg, stage_message=f"Trying again in {2 ** ctx.job.attempts} min · {msg}"[:200])
+        else:
+            v = _set(p["video_id"], status="failed", error=msg)
+            events.emit("video_failed", f"Couldn't make clips from “{(v.title or v.url)[:60]}”", msg[:300], level="error",
+                        video_id=v.id)
         raise
 
 

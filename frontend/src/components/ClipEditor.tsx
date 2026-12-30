@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCircle2, ChevronDown, ChevronUp, Loader2, RefreshCw, Scissors, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Loader2, RefreshCw, Scissors, X, XCircle } from "lucide-react";
 import { api, fmt, type Account, type Clip } from "../api";
 import { Platform, RightsBadge, Score, StatusPill, Toggle, useToast } from "./ui";
 import { VoicePicker } from "./VoicePicker";
@@ -128,6 +128,13 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           </div>
         )}
       </div>
+
+      {clip.meta?.no_llm && (
+        <p className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 px-3 py-2.5 text-xs">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
+          <span>Picked without the language model, so the choice and the hook are only a rough guess. Fix the model under <Link className="underline" to="/settings">Settings</Link>, then use “Find clips again” on the video.</span>
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-xl bg-raised px-3 py-2.5">

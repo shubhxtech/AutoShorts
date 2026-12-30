@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckSquare, Clapperboard, Eye, EyeOff, Grid3x3 } from "lucide-react";
-import { api, fmt, type Clip } from "../api";
+import { api, approveClips, approvedText, fmt, type Clip } from "../api";
 import { useApi, useKey } from "../hooks";
 import { PhoneFrame } from "../components/PhoneFrame";
 import { ClipEditor, useAccounts } from "../components/ClipEditor";
@@ -42,9 +42,7 @@ export default function Review() {
 
   async function approve(ids: number[], accs: number[] = [], at?: string) {
     try {
-      const res = await api.post<{ clip_id: number; posts: unknown[] }[]>("/clips/approve", { ids, accounts: accs, at });
-      const n = res.reduce((s, r) => s + r.posts.length, 0);
-      toast("ok", n ? `Approved · ${n} post${n === 1 ? "" : "s"} scheduled` : "Approved (connect pages to schedule posts)");
+      toast("ok", approvedText(await approveClips(ids, accs, at)));
       setData((d) => (d || []).filter((c) => !ids.includes(c.id)));
       setSelected([]);
     } catch (e) {

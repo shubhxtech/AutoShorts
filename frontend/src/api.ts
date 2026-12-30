@@ -40,7 +40,19 @@ export const api = {
   },
 };
 
+/** Approve clips. Returns how many posts were actually scheduled (0 when no page can take them). */
+export async function approveClips(ids: number[], accounts: number[], at?: string): Promise<number> {
+  const res = await api.post<{ clip_id: number; posts: unknown[] }[]>("/clips/approve", { ids, accounts, at });
+  return res.reduce((n, r) => n + r.posts.length, 0);
+}
+
+export const approvedText = (posts: number) =>
+  posts ? `Approved · ${posts} post${posts === 1 ? "" : "s"} scheduled` : "Approved. Nothing was scheduled: connect a page, or download the MP4.";
+
 // ---------------------------------------------------------------- types
+
+export type Check = { name: string; ok: boolean; detail: string; level: string; fix: string; command: string };
+export type Health = { ok: boolean; checks: Check[]; disk: Record<string, number> };
 
 export type Rights = { ok: boolean; label: string; detail: string; days_left: number | null; platforms: string[] };
 
@@ -99,7 +111,7 @@ export type Video = {
   id: number; source_id: number; title: string; channel: string; url: string; thumbnail: string; external_id: string;
   published_at: string | null; duration_s: number; view_count: number; viral_score: number; velocity: number;
   status: string; progress: number; stage_message: string; error: string; source_name: string; rights: Rights;
-  clip_counts: Record<string, number>; created_at: string; moments?: any[]; transcript_path?: string; language?: string;
+  clip_counts: Record<string, number>; created_at: string; updated_at: string; moments?: any[]; transcript_path?: string; language?: string;
 };
 
 export type Comment = {

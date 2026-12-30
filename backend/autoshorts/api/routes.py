@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 from .. import config, rights, settings
 from ..db import get_session, save
 from ..jobs.queue import cancel as cancel_job
-from ..jobs.queue import enqueue
+from ..jobs.queue import enqueue, run_now
 from ..media import probe
 from ..models import (
     RIGHTS_TYPES,
@@ -112,6 +112,9 @@ def get_settings():
                      "fonts": str(config.paths().fonts)}
     out["_oauth_redirects"] = {"youtube": f"{config.base_url()}/api/oauth/youtube/callback",
                                "instagram": f"{settings.get('public_base_url') or config.base_url()}/api/oauth/instagram/callback"}
+    from .. import llm
+
+    out["_llm"] = {"backend": llm.backend(), **llm.status()}
     return out
 
 
@@ -367,7 +370,7 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
 
 def _video_out(v: Video, s: Session, detail: bool = False) -> dict:
     d = dump(v, exclude={"description"} if not detail else set())
-    if v.status in ("queued", "rendering"):
+    if v.status in ("queued", "rendering") and not v.error:
         mine = _video_jobs(s, v.id)
         if mine and all(j.status == "queued" for j in mine):
             ahead = len(s.exec(select(Job).where(Job.lane == "heavy", col(Job.status).in_(("queued", "running")),
@@ -449,9 +452,10 @@ def process_video(vid: int, s: Session = Depends(get_session)):
     chk = rights.check_source(s.get(Source, v.source_id))
     if not chk.ok:
         raise HTTPException(400, "Rights check failed: " + "; ".join(chk.problems))
-    v.status, v.error = "queued", ""
+    v.status, v.error, v.progress, v.stage_message = "queued", "", 0, ""
     save(v, s)
-    enqueue("process_video", {"video_id": vid}, priority=5, dedupe_key=f"process:{vid}")
+    if not run_now(f"process:{vid}"):
+        enqueue("process_video", {"video_id": vid}, priority=5, dedupe_key=f"process:{vid}")
     return {"ok": True}
 
 
@@ -460,7 +464,7 @@ def skip_video(vid: int, s: Session = Depends(get_session)):
     v = s.get(Video, vid)
     if not v:
         raise HTTPException(404)
-    v.status = "skipped"
+    v.status, v.error = "skipped", ""          # no error: you chose this, so Today has nothing to report
     save(v, s)
     return {"ok": True}
 

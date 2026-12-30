@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Download, Eye, EyeOff, RotateCcw } from "lucide-react";
-import { api, type Clip } from "../api";
+import { api, approveClips, approvedText, type Clip } from "../api";
 import { useApi } from "../hooks";
 import { PhoneFrame } from "../components/PhoneFrame";
 import { ClipEditor, useAccounts } from "../components/ClipEditor";
@@ -28,9 +28,9 @@ export default function ClipDetail() {
 
   async function approve(ids: number[], accs: number[] = [], at?: string) {
     try {
-      await api.post("/clips/approve", { ids, accounts: accs, at });
-      toast("ok", "Approved and scheduled");
-      nav("/schedule");
+      const n = await approveClips(ids, accs, at);
+      toast("ok", approvedText(n));
+      if (n) nav("/schedule"); else setData(await api.get<Clip>(`/clips/${id}`));
     } catch (e) {
       toast("err", (e as Error).message);
     }
