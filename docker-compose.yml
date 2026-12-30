@@ -5,8 +5,8 @@
 
 services:
   autoshorts:
-    build: .
-    image: autoshorts:latest
+    image: ghcr.io/shubhxtech/autoshorts:latest    # prebuilt; built from this folder if it can't be downloaded
+    build: .                                       # after changing the code: docker compose up -d --build
     ports:
       - "127.0.0.1:3000:3000"          # this computer only; the dashboard isn't meant to be on your network
     environment:

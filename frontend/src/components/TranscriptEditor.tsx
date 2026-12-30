@@ -96,8 +96,8 @@ export function TranscriptEditor({ clip, vp, edits, onEdit, disabled }: {
               onPointerEnter={() => { if (dragging.current) setSel((s) => (s ? [s[0], i] : [i, i])); }}
               onClick={(e) => { if (e.detail === 0) pick(i, e.shiftKey); }}        /* keyboard */
               onDoubleClick={() => { if (kept[i]) { setTyping(i); setSel(null); } }}
-              className={`rounded px-[3px] ${on ? "bg-brand/30" : i === now ? "bg-hover" : "hover:bg-hover"} ${
-                kept[i] ? (edits[key] !== undefined ? "text-brand underline" : "") : "text-mute line-through opacity-60"}`}>{text || "·"}</button>
+              className={`rounded px-[3px] ${on ? "bg-brand text-brand-ink" : i === now ? "bg-hover" : "hover:bg-hover"} ${
+                kept[i] ? (edits[key] !== undefined ? `underline ${on ? "" : "text-brand"}` : "") : `line-through opacity-60 ${on ? "" : "text-mute"}`}`}>{text || "·"}</button>
           );
         })}
       </p>

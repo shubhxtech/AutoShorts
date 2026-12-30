@@ -26,6 +26,12 @@ Read [tech-stack/](tech-stack/README.md) first: it explains the pipeline, the ed
 - Match the surrounding code style. Run `ruff check backend` and `npx tsc --noEmit -p frontend` before opening a PR.
 - One focused change per pull request, with a short description of what and why.
 
+## Releasing
+
+1. Set the new version in `backend/VERSION` (the only place it's written) and update `.github/release-notes.md`.
+2. Tag it: `git tag v0.4.0 && git push origin v0.4.0`.
+3. The Release workflow builds the Mac app and the Docker image, then creates a draft release. Check it and publish.
+
 ## Responsible use
 
 AutoShorts is for content you own or have permission to use. Contributions that help bypass platform rules, scrape and repost other creators' videos, or fake engagement won't be accepted.
