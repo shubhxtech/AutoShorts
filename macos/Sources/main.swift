@@ -241,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let url = BASE.appendingPathComponent("api/events").appending(queryItems: [URLQueryItem(name: "since_id", value: "\(lastEventId)"), URLQueryItem(name: "limit", value: "20")])
         URLSession.shared.dataTask(with: engine.authed(url)) { data, _, _ in
             guard let data, let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
-            let important: Set<String> = ["clips_ready", "viral", "post_failed", "token_expiring", "replies_waiting", "published", "weekly_report"]
+            let important: Set<String> = ["clips_ready", "video_failed", "viral", "post_failed", "token_expiring", "replies_waiting", "published", "weekly_report"]
             for e in items.reversed() {
                 let id = e["id"] as? Int ?? 0
                 if id > self.lastEventId { self.lastEventId = id }

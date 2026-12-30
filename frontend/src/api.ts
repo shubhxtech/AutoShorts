@@ -49,9 +49,28 @@ export async function approveClips(ids: number[], accounts: number[], at?: strin
 export const approvedText = (posts: number) =>
   posts ? `Approved · ${posts} post${posts === 1 ? "" : "s"} scheduled` : "Approved. Nothing was scheduled: connect a page, or download the MP4.";
 
+/** Send a video straight to disk on the engine, reporting progress (fetch can't report upload progress). */
+export function uploadVideo(file: File, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<{ id: string; name: string }> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/uploads?name=${encodeURIComponent(file.name)}`);
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => {
+      let body: any = {};
+      try { body = JSON.parse(x.responseText); } catch { /* not json */ }
+      if (x.status < 300) resolve(body);
+      else reject(new ApiError(x.status, typeof body.detail === "string" ? body.detail : "The upload failed"));
+    };
+    x.onerror = () => reject(new ApiError(0, "The upload was interrupted. Is AutoShorts still running?"));
+    x.onabort = () => reject(new DOMException("Upload canceled", "AbortError"));
+    signal.addEventListener("abort", () => x.abort());
+    x.send(file);
+  });
+}
+
 // ---------------------------------------------------------------- types
 
-export type Check = { name: string; ok: boolean; detail: string; level: string; fix: string; command: string };
+export type Check = { setup: boolean; name: string; ok: boolean; detail: string; level: string; fix: string; command: string };
 export type Health = { ok: boolean; checks: Check[]; disk: Record<string, number> };
 
 export type Rights = { ok: boolean; label: string; detail: string; days_left: number | null; platforms: string[] };
@@ -131,6 +150,9 @@ export const fmt = {
     if (Math.abs(v) >= 1e4) return `${(v / 1e3).toFixed(0)}k`;
     if (Math.abs(v) >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
     return `${Math.round(v)}`;
+  },
+  size(bytes: number): string {
+    return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
   },
   money(v: number): string {
     return `$${v.toFixed(v >= 100 ? 0 : 2)}`;

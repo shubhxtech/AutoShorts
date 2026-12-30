@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Clapperboard, MessageSquare, RotateCcw, Wand2, X,
@@ -5,6 +6,7 @@ import {
 import { api, fmt, type Account, type EventItem, type Health, type Post, type Summary, type Video } from "../api";
 import { useApi } from "../hooks";
 import { PasteLink } from "../components/PasteLink";
+import { SetupChecklist } from "../components/SetupChecklist";
 import { PipelineSteps } from "../components/charts";
 import { Card, LevelIcon, Page, Platform, StatusPill, useToast } from "../components/ui";
 
@@ -21,14 +23,15 @@ export default function Today({ summary }: { summary: Summary | null }) {
   const { data: events, reload: reloadEvents } = useApi<EventItem[]>("/events?limit=6", 10000);
   const { data: working, reload } = useApi<Video[]>(`/videos?status=${BUSY}`, 4000);
   const { data: stuck, reload: reloadStuck } = useApi<Video[]>("/videos?status=failed,skipped&limit=20", 8000);
-  const { data: health } = useApi<Health>("/health", 30000);
+  const [ready, setReady] = useState(true);
+  const { data: health } = useApi<Health>("/health", ready ? 60000 : 8000);     // quick to notice a fix, quiet after
+  useEffect(() => { if (health) setReady(health.checks.every((c) => c.ok || !c.setup)); }, [health]);
   const { data: posts } = useApi<Post[]>("/posts?days=14", 15000);
   const { data: accounts } = useApi<Account[]>("/accounts");
   const { data: ins } = useApi<Insights>("/insights?days=14", 30000);
   const s = summary;
   const weekAgo = Date.now() - 7 * 86400000;
   const failed = (stuck || []).filter((v) => v.error && new Date(v.updated_at).getTime() > weekAgo);
-  const llm = health?.checks.find((c) => c.name === "local LLM" && !c.ok);
   const next = (posts || []).filter((p) => p.status === "scheduled")
     .sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at)).slice(0, 4);
   const needs = [
@@ -43,6 +46,7 @@ export default function Today({ summary }: { summary: Summary | null }) {
         <Link to="/faceless" className="btn-ghost"><Wand2 size={15} /> Faceless video</Link>
         {s?.review ? <Link to="/review" className="btn-primary"><Clapperboard size={16} /> Review {s.review} <ArrowRight size={14} /></Link> : null}
       </>}>
+      <SetupChecklist health={health} />
       <PasteLink onQueued={reload} />
 
       {/* what needs you */}
@@ -56,17 +60,6 @@ export default function Today({ summary }: { summary: Summary | null }) {
           <span className="inline-flex items-center gap-2 text-sm text-dim"><CheckCircle2 size={15} className="text-good" /> All caught up. Nothing needs you right now.</span>
         )}
       </div>
-
-      {llm && (
-        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-5 py-3.5 text-sm">
-          <AlertTriangle size={17} className="mt-0.5 shrink-0 text-warn" />
-          <div>
-            <div className="font-medium">The language model isn't running, so clips are picked by simple rules</div>
-            <div className="mt-0.5 text-dim">{llm.detail}. {llm.fix}</div>
-            {llm.command && <code className="mt-1 block select-all text-xs">{llm.command}</code>}
-          </div>
-        </div>
-      )}
 
       {!!failed.length && (
         <Card title={`Didn't work · ${failed.length}`} className="mt-5" pad={false}>
@@ -148,7 +141,7 @@ export default function Today({ summary }: { summary: Summary | null }) {
         <Card title="Recent activity" pad={false}
           actions={events?.some((e) => !e.read) ? <button className="text-xs text-dim hover:text-ink" onClick={async () => { await api.post("/events/read"); reloadEvents(); }}>Mark read</button> : null}>
           {!events?.length ? (
-            <p className="px-5 py-5 text-sm text-dim">Paste a video link above. AutoShorts finds the best moments, edits them into vertical clips and checks them before anything reaches you.</p>
+            <p className="px-5 py-5 text-sm text-dim">Paste a video link or drop a file above. AutoShorts finds the best moments, edits them into vertical clips and checks them before anything reaches you.</p>
           ) : (
             <ul className="divide-y divide-line">
               {events.map((e) => (
@@ -185,7 +178,7 @@ function summaryLine(s: Summary | null) {
   if (s.scheduled) parts.push(`${s.scheduled} scheduled`);
   if (s.published_today) parts.push(`${s.published_today} posted today`);
   if (s.views_24h) parts.push(`${fmt.n(s.views_24h)} views from today's posts`);
-  return parts.length ? parts.join(" · ") : "Paste a link to make clips, or start a faceless video.";
+  return parts.length ? parts.join(" · ") : "Paste a link or drop a video to make clips, or start a faceless video.";
 }
 
 function whenLabel(iso: string) {

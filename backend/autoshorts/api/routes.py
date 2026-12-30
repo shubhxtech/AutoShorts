@@ -36,6 +36,7 @@ from ..models import (
     Video,
     utcnow,
 )
+from . import uploads
 from .summary import today_summary
 
 router = APIRouter(prefix="/api")
@@ -273,7 +274,8 @@ def check_source_now(sid: int):
 # ---------------------------------------------------------------- paste a link
 
 class QuickIn(BaseModel):
-    url: str
+    url: str = ""                    # a link or a file path…
+    upload_id: str = ""              # …or a file sent to POST /uploads
     rights_type: str = "own"
     attest: bool = False
     proof_url: str = ""
@@ -322,20 +324,35 @@ def _check_local_media(path: Path) -> None:
         pass
 
 
+def _as_link(text: str) -> str:
+    """Accept links without https://, and say so plainly when a file path is wrong instead of failing later."""
+    if re.match(r"https?://", text, re.I):
+        return text
+    if text[0] in "/~.\\" or re.match(r"[a-z]:[\\/]", text, re.I):
+        raise HTTPException(400, f"There's no file at {text}")
+    if re.match(r"[\w-]+(\.[\w-]+)+(:\d+)?([/?]|$)", text) and Path(text).suffix.lower() not in MEDIA_EXTS:
+        return "https://" + text
+    raise HTTPException(400, "That isn't a video link or the full path of a file")
+
+
 @router.post("/quick")
 def quick_add(body: QuickIn, s: Session = Depends(get_session)):
     """Paste a video link: register its rights, then find, edit (and optionally post) the best clips."""
     url = body.url.strip()
-    if not url:
-        raise HTTPException(400, "Paste a video link")
+    if not url and not body.upload_id:
+        raise HTTPException(400, "Paste a video link or add a file")
     if not body.attest:
         raise HTTPException(400, "Confirm that you own this video or have permission to clip it")
     if body.rights_type not in RIGHTS_TYPES:
         raise HTTPException(400, "Unknown rights type")
-    local = Path(url).expanduser()
-    is_file = local.exists()
-    if is_file:
-        _check_local_media(local)
+    upload = uploads.find(body.upload_id) if body.upload_id else None
+    local = upload or Path(url).expanduser()
+    is_file = upload is not None or local.exists()
+    if upload is None:
+        if is_file:
+            _check_local_media(local)
+        else:
+            url = _as_link(url)
     existing = s.exec(select(Video).where(Video.url == (str(local) if is_file else url),
                                           col(Video.status).notin_(("deleted", "canceled", "failed")))).first()
     if existing:
@@ -348,7 +365,8 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
     meta = {} if is_file else _quick_meta(url)
     proof_notes = body.proof_notes or f"Rights confirmed by the account owner in the dashboard on {utcnow():%Y-%m-%d}"
     kind = "direct_url" if is_file else ("youtube_video" if ("youtube.com" in url or "youtu.be" in url) else "direct_url")
-    name = meta.get("channel") or meta.get("title") or local.stem or url
+    title = uploads.title(upload) if upload else meta.get("title") or local.stem
+    name = meta.get("channel") or title or url
     src = save(Source(name=name[:120], kind=kind, url=str(local) if is_file else url, rights_type=body.rights_type,
                       proof_kind="campaign_link" if body.rights_type == "clipping_campaign" else "other",
                       proof_url=body.proof_url, proof_notes=proof_notes, allowed_platforms=body.platforms,
@@ -357,8 +375,16 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                       auto_ingest=False, auto_publish=body.auto_publish, auto_publish_top=body.auto_publish_top,
                       cta_keyword=body.cta_keyword.strip(),
                       target_accounts=body.accounts), s)
-    video = save(Video(source_id=src.id, external_id=meta.get("id") or (f"file:{local}" if is_file else url),
-                       url=str(local) if is_file else url, title=meta.get("title") or local.stem,
+    if upload:
+        # The upload becomes the library's own copy, so deleting the video later frees its space.
+        local = config.paths().library / str(src.id) / f"upload_{body.upload_id}{upload.suffix}"
+        local.parent.mkdir(parents=True, exist_ok=True)
+        upload.replace(local)
+        src.url = str(local)
+        src = save(src, s)
+    video = save(Video(source_id=src.id,
+                       external_id=local.stem if upload else meta.get("id") or (f"file:{local}" if is_file else url),
+                       url=str(local) if is_file else url, title=title,
                        channel=meta.get("channel", ""), thumbnail=meta.get("thumbnail", ""),
                        duration_s=float(meta.get("duration") or 0), view_count=int(meta.get("views") or 0),
                        status="queued"), s)

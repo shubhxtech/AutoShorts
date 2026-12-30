@@ -110,8 +110,8 @@ def _downloaded(repo: str) -> bool:
 def health() -> dict:
     checks = []
 
-    def add(name, ok, detail="", level="error", fix="", command=""):
-        checks.append({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level,
+    def add(name, ok, detail="", level="error", fix="", command="", setup=False):
+        checks.append({"setup": setup, "name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level,
                        "fix": "" if ok else fix, "command": "" if ok else command})
 
     try:
@@ -119,13 +119,13 @@ def health() -> dict:
         from ..media import HW_ENCODERS, encoder_works
 
         hw = [e.split("_")[1] for e in HW_ENCODERS if encoder_works(e)]
-        add("ffmpeg", True, ("hardware encoding: " + ", ".join(hw)) if hw else "software encoding (libx264)")
+        add("ffmpeg", True, ("hardware encoding: " + ", ".join(hw)) if hw else "software encoding (libx264)", setup=True)
     except RuntimeError as exc:
         import sys
 
         add("ffmpeg", False, str(exc), fix="Install ffmpeg, then restart AutoShorts.",
             command={"darwin": "brew install ffmpeg", "win32": "winget install Gyan.FFmpeg"}.get(
-                sys.platform, "sudo apt install ffmpeg"))
+                sys.platform, "sudo apt install ffmpeg"), setup=True)
     hb = settings.get("worker_heartbeat")
     alive = False
     if hb:
@@ -134,25 +134,26 @@ def health() -> dict:
         except ValueError:
             pass
     add("worker", alive, "running" if alive else "not running, so nothing gets processed",
-        fix="Quit AutoShorts and open it again, or start it from a terminal.", command="autoshorts up")
+        fix="Quit AutoShorts and open it again, or start it from a terminal.", command="autoshorts up", setup=True)
     try:
         from ..understand.transcribe import _engine
 
         eng = _engine()
-        add("transcription", True, f"{settings.get('whisper_model').split('/')[-1]} ({'MLX' if 'mlx' in eng.__name__ else 'faster-whisper'})")
+        add("transcription", True, f"{settings.get('whisper_model').split('/')[-1]} ({'MLX' if 'mlx' in eng.__name__ else 'faster-whisper'})", setup=True)
     except RuntimeError as exc:
         add("transcription", False, str(exc), fix="Install a transcription engine, then restart AutoShorts.",
-            command="pip install faster-whisper")
+            command="pip install faster-whisper", setup=True)
     from .. import llm
 
     st = llm.status()
     detail = st["detail"]
+    chosen_off = not settings.get("llm_enabled")          # a choice, not something to fix
     if st["ok"] and llm.backend() == "mlx" and not _downloaded(detail):
         detail += " (downloads with your first video)"
-    add("local LLM", st["ok"], detail, level="warning", fix=st["fix"], command=st["command"])
+    add("local LLM", st["ok"] or chosen_off, detail, level="warning", fix=st["fix"], command=st["command"], setup=True)
     du = disk_usage()
     add("disk", du["disk_free_gb"] > 10, f"{du['disk_free_gb']} GB free", level="warning",
-        fix="Free up some space. Models and a long video together need about 10 GB.")
+        fix="Free up some space. Models and a long video together need about 10 GB.", setup=True)
     with session() as s:
         accounts = s.exec(select(Account).where(Account.active == True)).all()  # noqa: E712
         failed_posts = s.exec(select(Post).where(Post.status == "failed")).all()

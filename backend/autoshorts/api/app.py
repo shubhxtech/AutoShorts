@@ -14,6 +14,7 @@ from ..logs import setup_logging
 from ..models import Clip
 from .routes import router
 from .security import SecurityMiddleware, set_cookie, token
+from .uploads import router as uploads_router
 
 setup_logging("api")
 init_db()
@@ -24,6 +25,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
                    allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(SecurityMiddleware)          # outermost: host check + access token
 app.include_router(router)
+app.include_router(uploads_router)
 log = logs.get("api")
 
 

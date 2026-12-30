@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Link2, Loader2, Sparkles } from "lucide-react";
-import { api, type Account } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { FileVideo, FolderOpen, Link2, Loader2, Sparkles, X } from "lucide-react";
+import { api, fmt, uploadVideo, type Account } from "../api";
 import { useApi } from "../hooks";
 import { Platform, Toggle, useToast } from "./ui";
 
@@ -11,7 +11,10 @@ const RIGHTS = [
   { id: "clipping_campaign", label: "Clipping campaign" },
 ];
 
-/** The main entry point: paste a video link, confirm rights, get clips. */
+const ACCEPT = "video/*,audio/*,.mkv,.flac,.opus";
+const hasFiles = (e: DragEvent | React.DragEvent) => !!e.dataTransfer?.types.includes("Files");
+
+/** The main entry point: paste a video link or drop a file, confirm rights, get clips. */
 export function PasteLink({ onQueued }: { onQueued?: () => void }) {
   const toast = useToast();
   const { data: accounts } = useApi<Account[]>("/accounts");
@@ -28,38 +31,94 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
   const [nudge, setNudge] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [sent, setSent] = useState<number | null>(null);        // upload progress, 0-1
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const upload = useRef<AbortController | null>(null);
+
+  function choose(files: FileList | null | undefined) {
+    if (busy || !files?.length) return;
+    if (files.length > 1) toast("info", "One video at a time: using the first file.");
+    setFile(files[0]);
+    setUrl("");
+  }
+
+  // Accept a drop anywhere on the page; without this the browser would leave AutoShorts to open the file.
+  const drop = useRef(choose);
+  drop.current = choose;
+  useEffect(() => {
+    const over = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setDragging(true); } };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDragging(false); };
+    const done = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setDragging(false); drop.current(e.dataTransfer?.files); } };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", done);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", done);
+      upload.current?.abort();
+    };
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!url.trim()) return;
+    if (busy || (!url.trim() && !file)) return;
     if (!attest) { setNudge(true); return; }   // ask, rather than a mysteriously disabled button
     setBusy(true);
     try {
+      let upload_id = "";
+      if (file) {
+        upload.current = new AbortController();
+        setSent(0);
+        upload_id = (await uploadVideo(file, setSent, upload.current.signal)).id;
+      }
       await api.post("/quick", {
-        url, rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
+        url, upload_id, rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
         caption_script: hinglish ? "latin" : "native", accounts: pages, auto_publish: auto, auto_publish_top: top,
       });
       toast("ok", "Queued. Clips will appear in Review as they're ready.");
       setUrl("");
+      setFile(null);
       setAttest(false);
       onQueued?.();
     } catch (err) {
-      toast("err", (err as Error).message);
+      if ((err as Error).name !== "AbortError") toast("err", (err as Error).message);
     } finally {
       setBusy(false);
+      setSent(null);
     }
   }
 
   const needsProof = rights !== "own";
   return (
-    <form onSubmit={submit} className="card overflow-hidden">
+    <form onSubmit={submit} className={`card overflow-hidden transition-shadow ${dragging ? "ring-2 ring-brand" : ""}`}>
       <div className="flex flex-col gap-3 p-5 md:flex-row md:items-center">
         <div className="relative flex-1">
-          <Link2 size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute" />
-          <input className="input !rounded-2xl !py-3.5 !pl-11 text-base" placeholder="Paste a YouTube (or any) video link, or a file path…"
-            value={url} onChange={(e) => setUrl(e.target.value)} autoFocus />
+          {file ? (
+            <div className="input relative flex items-center gap-3 overflow-hidden !rounded-2xl !py-3.5 text-base">
+              {sent !== null && <span className="absolute inset-y-0 left-0 bg-brand/15 transition-[width]" style={{ width: `${sent * 100}%` }} />}
+              <FileVideo size={18} className="relative shrink-0 text-brand" />
+              <span className="relative min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="relative shrink-0 text-sm tabular-nums text-dim">
+                {sent === null ? fmt.size(file.size) : sent < 1 ? `Uploading ${Math.round(sent * 100)}%` : "Checking the file…"}</span>
+              <button type="button" className="relative shrink-0 text-mute hover:text-ink" title={busy ? "Cancel upload" : "Remove"} aria-label={busy ? "Cancel upload" : "Remove file"}
+                onClick={() => { if (busy) upload.current?.abort(); else setFile(null); }}><X size={16} /></button>
+            </div>
+          ) : (
+            <>
+              <Link2 size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute" />
+              <input className="input !rounded-2xl !py-3.5 !pl-11 !pr-36 text-base" placeholder={dragging ? "Drop the video here" : "Paste a video link, or drop a file here"}
+                value={url} onChange={(e) => setUrl(e.target.value)} autoFocus />
+              <button type="button" className="btn-ghost absolute right-2 top-1/2 !-translate-y-1/2 !px-2.5 !py-1.5 text-sm" onClick={() => picker.current?.click()}>
+                <FolderOpen size={15} /> Choose file</button>
+            </>
+          )}
+          <input ref={picker} type="file" accept={ACCEPT} className="hidden" aria-label="Video file"
+            onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
         </div>
-        <button className="btn-primary !rounded-2xl !px-6 !py-3.5 text-base" disabled={busy || !url.trim()}>
+        <button className="btn-primary !rounded-2xl !px-6 !py-3.5 text-base" disabled={busy || (!url.trim() && !file)}>
           {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />} Make clips
         </button>
       </div>

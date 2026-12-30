@@ -11,6 +11,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . import __version__
@@ -208,6 +209,26 @@ def status():
     console.print(c)
     for j in failed:
         console.print(f"[red]failed job {j.id} {j.kind}: {j.error[:300]}[/]")
+
+
+@app.command()
+def doctor():
+    """Check that everything AutoShorts needs is in place, and print how to fix what isn't."""
+    from .ops.tasks import health
+
+    _boot()
+    checks = [c for c in health()["checks"] if c["setup"]]
+    for c in checks:
+        mark = "[green]✓[/]" if c["ok"] else "[red]✗[/]" if c["level"] == "error" else "[yellow]![/]"
+        console.print(f"{mark} [bold]{c['name']}[/]  {escape(c['detail'])}", highlight=False)
+        if c["fix"]:
+            console.print(f"    {escape(c['fix'])}", highlight=False)
+        if c["command"]:
+            console.print(f"    [cyan]{escape(c['command'])}[/]", highlight=False)
+    todo = [c for c in checks if not c["ok"]]
+    console.print("\n[green]Everything is ready.[/]" if not todo else f"\n{len(todo)} thing{'s' if len(todo) > 1 else ''} to fix.")
+    if any(c["level"] == "error" and c["name"] != "worker" for c in todo):      # the worker is only off until `up`
+        raise typer.Exit(1)
 
 
 @app.command()

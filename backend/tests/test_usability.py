@@ -117,6 +117,76 @@ def test_failures_say_whether_a_retry_is_coming_and_retry_works_at_once(api, mon
         s.commit()
 
 
+# ---------------------------------------------------------------- uploads and links
+
+@pytest.fixture
+def video_file(tmp_path):
+    from autoshorts.media import ffmpeg
+
+    p = tmp_path / "मेरा talk.mp4"
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=160x90:d=1", "-f", "lavfi", "-i", "sine=d=1", "-shortest", str(p))
+    return p
+
+
+def test_upload_becomes_a_video_and_leaves_no_second_copy(api, video_file):
+    from autoshorts import config
+
+    r = api.post("/api/uploads", params={"name": video_file.name}, content=video_file.read_bytes())
+    assert r.status_code == 200, r.text
+    up = r.json()
+    ask = {"upload_id": up["id"], "rights_type": "own"}
+    assert api.post("/api/quick", json=ask).status_code == 400            # the rights check still applies
+    v = api.post("/api/quick", json={**ask, "attest": True}).json()["video"]
+    assert v["title"] == "मेरा talk"
+    from pathlib import Path
+
+    stored = Path(v["url"])
+    assert stored.exists() and stored.is_relative_to(config.paths().library)
+    assert not list(config.paths().tmp.glob("upload_*"))
+    # The pipeline picks it up from there, in place.
+    from autoshorts.ingest.download import download
+
+    with session() as s:
+        video, src = s.get(Video, v["id"]), s.get(Source, v["source_id"])
+    assert download(video, src, lambda *a: None) == stored
+    assert api.post("/api/quick", json={**ask, "attest": True}).status_code == 400    # an id works once
+
+
+def test_bad_uploads_are_refused_and_cleaned_up(api):
+    from autoshorts import config
+
+    assert api.post("/api/uploads", params={"name": "notes.txt"}, content=b"hi").status_code == 400
+    assert api.post("/api/uploads", params={"name": "../../evil.mp4"}, content=b"not a video").status_code == 400
+    assert not list(config.paths().tmp.glob("upload_*"))
+    for uid in ("../../secrets", "*", "0" * 16):
+        assert api.post("/api/quick", json={"upload_id": uid, "attest": True}).status_code == 400
+
+
+def test_mistyped_paths_and_bare_links():
+    from fastapi import HTTPException
+
+    from autoshorts.api.routes import _as_link
+
+    assert _as_link("youtube.com/watch?v=abc") == "https://youtube.com/watch?v=abc"
+    assert _as_link("https://youtu.be/abc") == "https://youtu.be/abc"
+    for bad in ("/Users/me/nope.mp4", "~/nope.mov", "C:\\Videos\\nope.mp4", "nope.mp4", "hello there"):
+        with pytest.raises(HTTPException):
+            _as_link(bad)
+
+
+# ---------------------------------------------------------------- setup check
+
+def test_doctor_prints_the_exact_fix(monkeypatch):
+    from typer.testing import CliRunner
+
+    from autoshorts.cli import app as cli
+
+    monkeypatch.setattr(llm, "status", lambda: {"ok": False, "detail": "no server", "fix": "Start it.", "command": "ollama pull x"})
+    out = CliRunner().invoke(cli, ["doctor"]).output
+    assert "ffmpeg" in out and "Start it." in out and "ollama pull x" in out
+    assert "telegram" not in out                                          # optional extras aren't setup problems
+
+
 # ---------------------------------------------------------------- upgrades
 
 def test_old_database_gets_missing_columns(tmp_path):
