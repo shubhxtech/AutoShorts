@@ -372,3 +372,82 @@ def test_hindi_narration_keeps_its_vowel_signs():
 
     line = "क्या आप जानते हैं कि हिंदी में पैसे की कीमत क्या है?"
     assert speakable(line) == line
+
+
+# ---------------------------------------------------------------- subtitles and export
+
+@pytest.fixture
+def cut_clip(tmp_path):
+    """Ten one-second words from 100 s in the source, with words 3-5 deleted in the editor."""
+    import json
+
+    from autoshorts.models import Clip, Moment
+
+    words = [{"w": f"word{i}", "s": 100.0 + i, "e": 100.9 + i, "p": 1.0} for i in range(10)]
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps({"words": words}))
+    v = make_video(transcript_path=str(path))
+    m = save(Moment(video_id=v.id, start_s=100, end_s=110))
+    base = tmp_path / "base.mp4"
+    base.write_bytes(b"draft")
+    return save(Clip(moment_id=m.id, video_id=v.id, source_id=v.source_id, status="ready", caption_edits={"7": "Seven."},
+                     render_stats={"words": [[i, w["w"], w["s"] - 100, w["e"] - 100, 1.0] for i, w in enumerate(words)],
+                                   "edl": [[100.0, 110.0, "main", 1.0]], "overlay": {}},
+                     meta={"base_path": str(base), "cut": [[100.0, 102.95], [105.95, 110.0]]}))
+
+
+def test_subtitles_follow_the_cut_and_the_corrections(api, cut_clip):
+    r = api.get(f"/api/clips/{cut_clip.id}/subtitles.srt")
+    assert r.status_code == 200 and r.text.startswith("1\n00:00:00,000 --> ")
+    assert "word2" in r.text and "Seven." in r.text and "word7" not in r.text
+    assert not any(f"word{i}" in r.text for i in (3, 4, 5))
+    from autoshorts.render import subtitles as S
+    with session() as s:
+        words = {t: (a, b) for t, a, b in S.final_words(cut_clip, s.get(Video, cut_clip.video_id))}
+    assert words["word2"] == pytest.approx((2.0, 2.9)) and words["word6"] == pytest.approx((3.0, 3.9))
+    assert api.get(f"/api/clips/{cut_clip.id}/subtitles.vtt").text.startswith("WEBVTT\n\n00:00:00.000 --> ")
+
+
+def test_cues_are_readable_and_never_overlap():
+    from autoshorts.render import subtitles as S
+
+    words = [(f"longish{i}" + ("." if i % 17 == 16 else ""), i * 0.3, i * 0.3 + 0.28) for i in range(80)]
+    items = S.cues(words)
+    assert sum(len(t.split()) for _, _, t in items) == 80
+    assert all(b > a and b - a <= S.MAX_S + 0.5 and t.count("\n") <= 1 for a, b, t in items)
+    assert all(x[1] <= y[0] for x, y in zip(items, items[1:]))
+
+
+def test_export_reports_progress_failure_and_the_finished_file(api, cut_clip, tmp_path):
+    url = f"/api/clips/{cut_clip.id}/export"
+    assert api.post(url).json() == {"ready": False, "active": True, "progress": 0, "error": ""}
+    assert api.get(url).json()["active"]
+    with session() as s:
+        from sqlmodel import select
+        j = s.exec(select(Job).where(Job.dedupe_key == f"burn:{cut_clip.id}")).one()
+        j.status, j.error = "failed", "ffmpeg: disk full\ntrace"
+        s.add(j)
+        s.commit()
+    out = api.get(url).json()
+    assert out["error"] == "ffmpeg: disk full" and not out["active"]
+
+
+def test_an_edit_during_the_burn_still_needs_a_render(cut_clip, tmp_path, monkeypatch):
+    from autoshorts import pipeline
+    from autoshorts.jobs.queue import JobContext
+    from autoshorts.models import Clip
+    from autoshorts.render import compositor
+
+    def slow_render(video, src, moment, spec, out, **kw):
+        out.write_bytes(b"mp4")
+        with session() as s:                                            # the user keeps editing
+            c = s.get(Clip, cut_clip.id)
+            c.meta = {**c.meta, "cut": [[100.0, 104.0]]}
+            s.add(c)
+            s.commit()
+
+    monkeypatch.setattr(compositor, "render", slow_render)
+    monkeypatch.setattr(pipeline, "_clip_path", lambda clip: tmp_path / "final.mp4")
+    pipeline.burn_clip(JobContext(save(Job(kind="burn_clip"))), {"clip_id": cut_clip.id})
+    with session() as s:
+        assert pipeline.needs_burn(s.get(Clip, cut_clip.id))

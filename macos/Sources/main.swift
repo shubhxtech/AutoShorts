@@ -282,7 +282,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first!
-        completionHandler(dir.appendingPathComponent(suggestedFilename))
+        var url = dir.appendingPathComponent(suggestedFilename)
+        let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {      // WebKit fails the download if the file exists
+            url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            n += 1
+        }
+        completionHandler(url)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let a = NSAlert(); a.messageText = "The download failed"; a.informativeText = error.localizedDescription; a.runModal()
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {

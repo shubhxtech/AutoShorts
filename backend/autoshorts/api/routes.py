@@ -8,10 +8,10 @@ import secrets
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
@@ -819,16 +819,44 @@ def reject(body: Decision, s: Session = Depends(get_session)):
 
 @router.post("/clips/{cid}/export")
 def export_clip(cid: int, s: Session = Depends(get_session)):
-    """Make (or refresh) the final MP4 with the current text edits."""
+    """Make (or refresh) the final MP4 with the current text and cuts. Then poll GET until it's ready."""
+    state = export_state(cid, s)
+    if not state["ready"]:
+        if not run_now(f"burn:{cid}"):
+            enqueue("burn_clip", {"clip_id": cid}, priority=10, dedupe_key=f"burn:{cid}")
+        return {"ready": False, "active": True, "progress": 0, "error": ""}
+    return state
+
+
+@router.get("/clips/{cid}/export")
+def export_state(cid: int, s: Session = Depends(get_session)):
     from ..pipeline import needs_burn
 
     c = s.get(Clip, cid)
     if not c:
         raise HTTPException(404)
-    if needs_burn(c):
-        enqueue("burn_clip", {"clip_id": cid}, priority=10, dedupe_key=f"burn:{cid}")
-        return {"ready": False}
-    return {"ready": True, "url": media_url(c.file_path)}
+    if not needs_burn(c):
+        if not c.file_path or not Path(c.file_path).exists():
+            raise HTTPException(400, "This clip's video is no longer on this computer")
+        return {"ready": True, "url": media_url(c.file_path)}
+    j = s.exec(select(Job).where(Job.dedupe_key == f"burn:{cid}").order_by(col(Job.id).desc())).first()
+    active = bool(j) and j.status in ("queued", "running")
+    return {"ready": False, "active": active, "progress": j.progress if active else 0,
+            "error": (j.error.splitlines() or [""])[0][:300] if j and j.status in ("queued", "failed") else ""}
+
+
+@router.get("/clips/{cid}/subtitles.{kind}")
+def subtitles(cid: int, kind: Literal["srt", "vtt"], s: Session = Depends(get_session)):
+    from ..render import subtitles as S
+
+    c = s.get(Clip, cid)
+    if not c:
+        raise HTTPException(404)
+    items = S.cues(S.final_words(c, s.get(Video, c.video_id)))
+    if not items:
+        raise HTTPException(404, "This clip has no speech to write subtitles from")
+    return Response(S.srt(items) if kind == "srt" else S.vtt(items), headers={"Cache-Control": "no-store"},
+                    media_type="application/x-subrip; charset=utf-8" if kind == "srt" else "text/vtt; charset=utf-8")
 
 
 @router.get("/system/memory")

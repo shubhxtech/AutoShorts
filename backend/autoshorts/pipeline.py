@@ -467,7 +467,7 @@ def burn_clip(ctx: JobContext, p: dict) -> None:
         fresh = s.get(Clip, clip.id)
         fresh.file_path = str(out)
         mm = dict(fresh.meta or {})
-        mm["burned_hash"] = overlay_hash(fresh)
+        mm["burned_hash"] = overlay_hash(clip)        # what was rendered: an edit made meanwhile still needs a render
         fresh.meta = mm
         s.add(fresh)
         s.commit()

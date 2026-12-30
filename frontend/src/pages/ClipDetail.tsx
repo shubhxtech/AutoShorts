@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Download, Eye, EyeOff, RotateCcw } from "lucide-react";
+import { Eye, EyeOff, RotateCcw } from "lucide-react";
 import { api, approveClips, approvedText, type Clip } from "../api";
 import { useApi } from "../hooks";
 import { PhoneFrame } from "../components/PhoneFrame";
 import { ClipEditor, useAccounts } from "../components/ClipEditor";
 import { OverlayPreview } from "../components/OverlayPreview";
 import { EditorTimeline, usePlayerWidth } from "../components/EditorTimeline";
+import { DownloadClip } from "../components/DownloadClip";
 import { useLiveEdits } from "../hooksLive";
 import { useVirtualPlayer } from "../hooksVirtual";
 import { useRef } from "react";
@@ -26,8 +27,11 @@ export default function ClipDetail() {
   const pw = usePlayerWidth(playerSlot, clip?.id);
   if (!clip) return <Page title="Clip"><div className="text-dim">Loading…</div></Page>;
 
+  const flush = () => Promise.all([vp.flush(), live.flush()]);       // edits save after a short delay
+
   async function approve(ids: number[], accs: number[] = [], at?: string) {
     try {
+      await flush();
       const n = await approveClips(ids, accs, at);
       toast("ok", approvedText(n));
       if (n) nav("/schedule"); else setData(await api.get<Clip>(`/clips/${id}`));
@@ -44,7 +48,7 @@ export default function ClipDetail() {
         <div ref={playerSlot}>
           <PhoneFrame ref={video} src={live.live ? clip.base_url! : clip.url} poster={live.live ? clip.base_poster || undefined : clip.thumb_url} safeZones={safe} maxWidth={pw} caption={clip.meta?.instagram_caption}
             overlay={live.live && clip.overlay_spec ? <OverlayPreview spec={clip.overlay_spec} words={clip.words} edits={live.edits} video={video}
-              onDragCaption={(y) => live.update({ caption_y: Math.round(y * 100) / 100 })} clock={vp.clock} /> : null} />
+              onDragCaption={(y) => live.update({ caption_y: Math.round(y * 100) / 100 })} clock={vp.clock} pieces={vp.pieces} /> : null} />
         </div>
         <div className="card flex min-h-[480px] flex-col overflow-hidden" style={{ height: Math.round((pw * 19.5) / 9) }}>
           <ClipEditor clip={clip} accounts={accounts} live={live} video={video} vp={vp} onChanged={setData} onApprove={approve}
@@ -55,10 +59,7 @@ export default function ClipDetail() {
         <EditorTimeline clip={clip} video={video} vp={vp} edits={live.edits} busy={clip.status === "rendering"}
           extra={<>
             <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setSafe(!safe)}>{safe ? <EyeOff size={13} /> : <Eye size={13} />} Safe zones</button>
-            <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={async () => {
-              const r = await api.post<{ ready: boolean; url?: string }>(`/clips/${clip.id}/export`);
-              if (r.ready && r.url) window.open(r.url, "_blank"); else toast("info", "Adding your text to the video (a few seconds). Click again in a moment.");
-            }}><Download size={13} /> MP4</button>
+            <DownloadClip clip={clip} flush={flush} />
           </>}
           onTrim={async (tr) => {
             try {

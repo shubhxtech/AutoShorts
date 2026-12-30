@@ -54,14 +54,14 @@ class EDL:
     def duration(self) -> float:
         return sum(s.duration for s in self.segments)
 
-    def finalize(self, all_words: list[dict]) -> EDL:
+    def finalize(self, all_words: list[dict], slack: float = 1e-3) -> EDL:
         t = 0.0
         self.words = []
         for seg in self.segments:
             seg.out_start = t
             if seg.kind != "still":
                 for i, w in enumerate(all_words):
-                    if w["s"] >= seg.src_start - 1e-3 and w["e"] <= seg.src_end + 1e-3 and _norm(w["w"]) not in FILLERS:
+                    if w["s"] >= seg.src_start - slack and w["e"] <= seg.src_end + slack and _norm(w["w"]) not in FILLERS:
                         self.words.append(OutWord(i, w["w"], t + w["s"] - seg.src_start, t + w["e"] - seg.src_start,
                                                   w["s"], w.get("p", 1.0)))
             t += seg.duration
@@ -193,7 +193,9 @@ def build(words: list[dict], start: float, end: float, *, jump_cuts: bool = True
 def from_ranges(words: list[dict], ranges: list[tuple[float, float, float]]) -> EDL:
     """An EDL from an explicit, ordered list of (src_start, src_end, zoom): the editor's virtual cut."""
     segs = [Segment(a, b, kind="main", zoom=z) for a, b, z in ranges if b - a > 0.04]
-    return EDL(segs).finalize(words)
+    # The ranges went through the browser (rounded draft times mapped back to the source), so a cut placed exactly on
+    # a word's edge can be off by a few milliseconds. That mustn't drop the word's caption.
+    return EDL(segs).finalize(words, slack=0.008)
 
 
 def prepend_still(edl: EDL, duration: float, at: float, words: list[dict]) -> EDL:
