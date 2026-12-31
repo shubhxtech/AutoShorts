@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 
-from .. import logs
+from .. import __version__, logs
 from ..config import paths
 from ..models import Source, Video
 from .listing import AUDIO_EXTS, VIDEO_EXTS, ytdlp_opts
@@ -127,7 +127,9 @@ def _http_fetch(url: str, dest: Path, safe_id: str, progress: Progress) -> Path:
     suffix = Path(url.split("?")[0]).suffix.lower() or ".mp4"
     target = dest / f"{safe_id}{suffix}"
     tmp = target.with_suffix(target.suffix + ".part")
-    with httpx.stream("GET", url, follow_redirects=True, timeout=60) as r:
+    # Some hosts, Wikimedia among them, refuse a download that doesn't say what it is.
+    agent = {"User-Agent": f"AutoShorts/{__version__} (+https://github.com/shubhxtech/AutoShorts)"}
+    with httpx.stream("GET", url, follow_redirects=True, timeout=60, headers=agent) as r:
         r.raise_for_status()
         total = int(r.headers.get("content-length") or 0)
         done = 0

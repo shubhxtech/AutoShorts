@@ -23,7 +23,7 @@ export default function Discover() {
   return (
     <Page title="Viral finder" subtitle="Videos outperforming their channel right now. Covered = a rights record lets you clip it; leads need permission first.">
       <Card title="Videos from your covered sources" pad={false}>
-        {!data?.covered.length ? <div className="p-5 text-sm text-dim">Add channels or clipping campaigns under Rights and AutoShorts watches them for breakout videos.</div> : (
+        {!data?.covered.length ? <div className="p-5 text-sm text-dim">Add channels or clipping campaigns under Settings → Sources & rights and AutoShorts watches them for breakout videos.</div> : (
           <ul className="divide-y divide-line">{data.covered.map((v) => (
             <li key={v.id} className="flex items-center gap-3 px-5 py-3">
               {v.thumbnail && <img src={v.thumbnail} className="h-12 w-20 rounded-md object-cover" alt="" />}

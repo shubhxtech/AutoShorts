@@ -27,7 +27,7 @@ export default function Jobs() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-sm font-medium">{fmt.label(j.kind)} <span className="text-xs font-normal text-mute">#{j.id} · {j.lane}</span></div>
                     <div className="truncate text-xs text-dim">{j.message || JSON.stringify(j.payload)}</div>
-                    {j.status === "running" && <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-accent" style={{ width: `${j.progress * 100}%` }} /></div>}
+                    {j.status === "running" && <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-brand" style={{ width: `${j.progress * 100}%` }} /></div>}
                     {j.error && <div className="mt-1 truncate text-xs text-bad" title={j.error}>{j.error}</div>}
                   </div>
                   <StatusPill status={j.status} />

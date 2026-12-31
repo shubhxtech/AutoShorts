@@ -121,7 +121,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         </div>
         <h2 className="mt-3 text-lg font-semibold leading-snug">{clip.moment?.title || clip.hook_text}</h2>
         <div className="mt-1 text-xs text-dim">
-          from <Link className="hover:underline" to={`/videos/${clip.video_id}`}>{clip.video_title}</Link> · {clip.source_name}
+          from <Link className="hover:underline" to={`/videos/${clip.video_id}`}>{clip.video_title}</Link>{clip.source_name !== clip.video_title && ` · ${clip.source_name}`}
         </div>
         {clip.siblings && clip.siblings.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
@@ -151,7 +151,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           <div className="mt-0.5 text-sm">{fmt.label(stats.preset || clip.edit_preset || "clean")} · {clip.caption_style}</div>
           <div className="text-xs text-dim">{stats.framings ?? 0} reframes · {stats.zooms ?? 0} punch-ins · {(stats.cards || []).length} cards</div>
         </div>
-        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">Why this clip:</span> {clip.moment.reason}</p>}
+        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">What the AI thinks:</span> {clip.moment.reason}</p>}
       </div>
 
       <div className="sticky -top-5 z-10 -mx-5 flex gap-1 border-b border-line bg-surface px-5 pt-1">
@@ -193,7 +193,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         )}
         {clip.moment?.hooks && clip.moment.hooks.length > 1 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {clip.moment.hooks.filter((h) => h.text !== (live?.edits.hook ?? hook)).map((h) => (
+            {clip.moment.hooks.filter((h) => h.text !== (live?.edits.hook ?? hook) && !(live?.edits.caption_script && live.edits.caption_script.id !== "native" && /[\u0900-\u097F]/.test(h.text))).map((h) => (
               <button key={h.text} className="chip hover:text-ink" onClick={() => live?.live ? live.update({ hook: h.text }) : setHook(h.text)} title={h.style}>{h.text}</button>
             ))}
           </div>

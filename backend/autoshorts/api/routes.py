@@ -346,6 +346,7 @@ class QuickIn(BaseModel):
     auto_publish_top: int = 3
     cta_keyword: str = ""
     look: str = ""                   # a look's id, "auto", or "" for the show's, then your default
+    title: str = Field("", max_length=200)     # when you know it already: skips looking the link up
     show_id: int | None = None       # its brief and usual choices apply
     request: ClipRequest = ClipRequest()     # what the clips should be about, how long, how many, from which part
 
@@ -432,7 +433,7 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
         s.refresh(existing)
         return {"source": _source_out(s.get(Source, existing.source_id), s), "video": _video_out(existing, s),
                 "duplicate": True, "started": started}
-    meta = {} if is_file else _quick_meta(url)
+    meta = {"title": body.title} if body.title else {} if is_file else _quick_meta(url)
     show = s.get(Show, body.show_id) if body.show_id else None
     if show:                                               # the show fills in what you left out
         for k in ("niche", "credit_text", "cta_keyword"):
@@ -466,6 +467,14 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                        request=body.request.saved(), look=body.look, status="queued"), s)
     enqueue("process_video", {"video_id": video.id}, priority=10, dedupe_key=f"process:{video.id}")
     return {"source": _source_out(src, s), "video": _video_out(video, s), "duplicate": False, "started": True}
+
+
+@router.post("/sample")
+def add_sample(s: Session = Depends(get_session)):
+    """A short public-domain interview, so anyone can see what comes out before finding a video of their own."""
+    from ..sample import SAMPLE
+
+    return quick_add(QuickIn(**SAMPLE), s)
 
 
 # ---------------------------------------------------------------- videos / episodes

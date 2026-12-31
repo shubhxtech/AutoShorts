@@ -31,6 +31,8 @@ class Translated(BaseModel):
 
 TRANSLATE = """You write English subtitles for short videos of Indian creators speaking Hindi or Hinglish.
 Translate what they mean into short, natural spoken English, one line for each numbered line, in the same order.
+The lines follow each other in one speech, so read them all first. Each line must say only what that line says: never move words to another line.
+Short lines are best: these are captions.
 Keep names, numbers and brand names. Don't explain, don't add anything, don't leave a line out."""
 
 
@@ -69,12 +71,16 @@ def spread(slots: list[int], text: str) -> dict[str, str]:
     return out
 
 
-def sentences(words: list[list]) -> list[list[int]]:
-    """Positions of the words of each sentence (or breath) of the clip, at most 14 words long."""
+def sentences(words: list[list], ends: set[int] = frozenset()) -> list[list[int]]:
+    """Positions of the words of each thing said, split where the speaker does: at the end of a sentence (`ends` are the
+    ones found by the language model), a pause, or a comma once there's enough to translate."""
     out: list[list[int]] = [[]]
     for i, w in enumerate(words):
-        if out[-1] and (float(w[2]) - float(words[i - 1][3]) > 0.7 or len(out[-1]) >= 14 or re.search(r"[.!?…।]$", str(words[i - 1][1]))):
-            out.append([])
+        if out[-1]:
+            before = str(words[i - 1][1])
+            if (float(w[2]) - float(words[i - 1][3]) > 0.7 or int(w[0]) != int(words[i - 1][0]) + 1 or re.search(r"[.!?…।]$", before)
+                    or int(words[i - 1][0]) in ends or (before.endswith(",") and len(out[-1]) >= 5) or len(out[-1]) >= 24):
+                out.append([])
         out[-1].append(i)
     return [x for x in out if x]
 
@@ -93,21 +99,27 @@ def make(clip: Clip, to: str) -> dict:
         said, shown = done[:len(words)], done[len(words):]
         return {"words": {str(int(w[0])): d["w"] for w, d in zip(words, said)}, "stress": None,
                 **{k: " ".join(d["w"] for d in shown if d["k"] == k) for k in texts}}
-    groups = sentences(words)
+    was = {int(words[i][0]) for i in spec.get("emphasis") or [] if i < len(words)}
+    # Each word once and in the order it was spoken: a teaser at the start repeats words from later on.
+    words = sorted({int(w[0]): w for w in words}.values(), key=lambda w: int(w[0]))
+    ends = {i for i, w in source.items() if w.get("eos")}
+    groups = sentences(words, ends)
     lines = [" ".join(str(words[i][1]) for i in g) for g in groups]
     extra = [k for k, t in texts.items() if t]
     lines += [texts[k] for k in extra]
     done = _translate(lines)
     out: dict[str, str] = {}
     stress: list[int] = []
-    was = set(spec.get("emphasis") or [])
     for g, text in zip(groups, done):
+        last = words[g[-1]]
+        if not (re.search(r"[.!?…।]$", str(last[1])) or int(last[0]) in ends):
+            text = re.sub(r"\.$", "," if str(last[1]).endswith(",") else "", text)      # the sentence goes on in the next line
         laid = spread([int(words[i][0]) for i in g], text)
         out.update(laid)
         # As many stressed words as the Hindi line had: numbers first, then the longest.
         good = [k for k, t in laid.items() if t and not all(re.sub(r"\W", "", x).lower() in WEAK_END for x in t.split())]
         good.sort(key=lambda k: (not re.search(r"\d", laid[k]), -len(laid[k])))
-        stress += [int(k) for k in good[:len(was & set(g))]]
+        stress += [int(k) for k in good[:sum(int(words[i][0]) in was for i in g)]]
     return {"words": out, "stress": sorted(stress), **dict.fromkeys(texts, ""), **dict(zip(extra, done[len(groups):]))}
 
 

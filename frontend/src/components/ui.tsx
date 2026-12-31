@@ -182,7 +182,7 @@ export function Score({ value, max = 10 }: { value: number; max?: number }) {
   return (
     <span className="inline-flex items-center gap-2">
       <span className="h-1.5 w-16 overflow-hidden rounded-full bg-hover">
-        <span className="block h-full rounded-full bg-accent" style={{ width: `${pct * 100}%` }} />
+        <span className="block h-full rounded-full bg-brand" style={{ width: `${pct * 100}%` }} />
       </span>
       <span className="tabular text-xs text-dim">{value.toFixed(1)}</span>
     </span>

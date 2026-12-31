@@ -53,7 +53,7 @@ export default function Sources() {
       actions={<button className="btn-primary" onClick={() => setForm({ ...BLANK })}><Plus size={16} /> Add source</button>}>
       {!data?.length ? (
         <Empty icon={<ShieldCheck size={28} />} title="No sources yet">
-          Links you paste on the Today page are registered here automatically. Add channels, podcast feeds or clipping campaigns to have AutoShorts watch them for new viral videos.
+          Links you paste on the Home page are registered here automatically. Add channels, podcast feeds or clipping campaigns to have AutoShorts watch them for new viral videos.
         </Empty>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

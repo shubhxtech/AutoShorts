@@ -16,8 +16,9 @@
   --grid: #2c2c2a;
   --axis: #383835;
   --series-1: #3987e5;
-  --brand: #ffd400;
-  --brand-ink: #141413;
+  --brand: #ff6a4d;                 /* the logo's pink to orange, as one colour */
+  --brand-ink: #1c0a05;
+  --brand-fill: linear-gradient(100deg, #e0245e, #d9480f);   /* dark enough for white text */
   --good: #0ca30c;
   --warning: #fab219;
   --serious: #ec835a;
@@ -37,8 +38,8 @@
   --grid: #e1e0d9;
   --axis: #c3c2b7;
   --series-1: #2a78d6;
-  --brand: #f2c200;
-  --brand-ink: #141413;
+  --brand: #d43d14;
+  --brand-ink: #ffffff;
   --good: #006300;
 }
 
@@ -55,11 +56,11 @@ body {
 
 .card { @apply rounded-2xl border border-line bg-surface; }
 .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed; }
-.btn-primary { @apply btn bg-brand text-brand-ink hover:brightness-95; }
+.btn-primary { @apply btn font-semibold text-white hover:brightness-110; background: var(--brand-fill); }
 .btn-ghost { @apply btn text-dim hover:bg-hover hover:text-ink; }
 .btn-outline { @apply btn border border-line text-ink hover:bg-hover; }
 .btn-danger { @apply btn border border-line text-bad hover:bg-hover; }
-.input { @apply w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink placeholder:text-mute outline-none focus:border-accent; }
+.input { @apply w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink placeholder:text-mute outline-none focus:border-brand; }
 .label { @apply mb-1 block text-xs font-medium uppercase tracking-wide text-mute; }
 .chip { @apply inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-dim; }
 .tabular { font-variant-numeric: tabular-nums; }

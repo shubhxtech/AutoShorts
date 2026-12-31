@@ -394,3 +394,50 @@ def test_clip_sound_is_as_long_as_the_picture_and_starts_on_time(tmp_path):
     audio, sr = load_wav_mono(tmp_path / "v.wav")
     assert abs(len(audio) / sr - 12) < 0.01                     # the sound stops at 45 s: the rest is silence, not missing
     assert abs(np.argmax(np.abs(audio) > 0.05) / sr - 2) < 0.05
+
+
+def test_lines_to_translate_break_where_the_speaker_does():
+    words = [[i, w, i * 0.4, i * 0.4 + 0.35, 1] for i, w in enumerate(["एक", "दो", "तीन", "चार", "पाँच,", "छह", "सात", "आठ", "नौ", "दस", "ग्यारह,", "बारह"])]
+    assert captionscript.sentences(words) == [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9, 10], [11]]
+    assert captionscript.sentences(words, {1}) == [[0, 1], [2, 3, 4, 5, 6, 7, 8, 9, 10], [11]]
+    words[3][0] = 40                                            # a cut: what follows is a different part of the talk
+    assert captionscript.sentences(words)[0] == [0, 1, 2]
+
+
+def test_the_sample_starts_with_its_licence_on_record(api):
+    from autoshorts.models import Job
+    r = api.post("/api/sample").json()
+    src = r["source"]
+    assert r["started"] and src["credit_text"] == "NASA" and "Public domain" in src["proof_notes"] and src["rights"]["ok"]
+    assert r["video"]["request"]["count"] == 3 and r["video"]["title"].startswith("How do we do research")
+    with session() as s:
+        for j in s.exec(select(Job)).all():
+            s.delete(j)
+        s.commit()
+
+
+def test_stressed_words_survive_a_teaser(hindi):
+    """A teaser repeats later words first, so a word's place in the clip isn't its place in the talk."""
+    c, _ = hindi
+    teaser = [[w[0], w[1], i * 0.4, i * 0.4 + 0.35, *w[4:]] for i, w in enumerate(HINDI[-2:])]
+    later = [[w[0], w[1], w[2] + 1, w[3] + 1, *w[4:]] for w in HINDI]
+    c.render_stats = {**c.render_stats, "words": teaser + later, "overlay": {**c.render_stats["overlay"], "emphasis": [4]}}
+    made = captionscript.make(save(c), "english")
+    assert made["stress"] == [2]
+
+
+def test_downloads_say_what_they_are(monkeypatch, tmp_path):
+    """Wikimedia answers 403 to a download with no name on it."""
+    import httpx
+
+    from autoshorts.ingest import download
+    seen = {}
+
+    def stream(method, url, **kw):
+        seen.update(kw)
+        raise httpx.ConnectError("stop here")
+    monkeypatch.setattr(httpx, "stream", stream)
+    fn = next(f for n, f in vars(download).items() if callable(f) and getattr(f, "__module__", "") == download.__name__ and "httpx" in f.__code__.co_names)
+    with pytest.raises(httpx.ConnectError):
+        fn("https://example.org/a.webm", tmp_path, "a", lambda *_: None)
+    assert "AutoShorts" in seen["headers"]["User-Agent"]
