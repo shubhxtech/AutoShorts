@@ -6,6 +6,7 @@ import { Platform, RightsBadge, Score, StatusPill, Toggle, useToast } from "./ui
 import { TranscriptEditor } from "./TranscriptEditor";
 import { VoicePicker } from "./VoicePicker";
 import { LookControls } from "./LookControls";
+import { ScriptSwitch } from "./ScriptSwitch";
 import { STYLES, type OverlayEdits } from "./OverlayPreview";
 import type { VirtualPlayer } from "../hooksVirtual";
 
@@ -26,7 +27,7 @@ const OPENINGS = [
 export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, live, video, vp }: {
   clip: Clip; accounts: Account[]; onChanged: (c: Clip) => void;
   onApprove: (ids: number[], accounts: number[], at?: string) => void; onReject: (ids: number[]) => void;
-  live?: { edits: OverlayEdits; update: (p: OverlayEdits) => void; saving: boolean; live: boolean };
+  live?: { edits: OverlayEdits; update: (p: OverlayEdits) => void; replace: (next: OverlayEdits) => void; flush: () => unknown; saving: boolean; live: boolean };
   video?: React.RefObject<HTMLVideoElement>;
   vp?: VirtualPlayer;
 }) {
@@ -162,6 +163,10 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         ))}
       </div>
 
+      {live?.live && clip.script && (tab === "text" || tab === "words") && (
+        <ScriptSwitch clip={clip} live={live} disabled={rendering} onSwitched={(c) => { setEdits(c.caption_edits || {}); setHook(c.hook_text); onChanged(c); }} />
+      )}
+
       {tab === "text" && <>
       <div>
         <span className="label flex items-center justify-between"><span>Hook (opening text)</span>
@@ -270,7 +275,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
       </>}
 
       {tab === "words" && (live?.live && vp ? (
-        <TranscriptEditor clip={clip} vp={vp} edits={edits} disabled={rendering}
+        <TranscriptEditor clip={clip} vp={vp} edits={edits} disabled={rendering} script={live.edits.caption_script}
           onEdit={(next) => { setEdits(next); live.update({ caption_edits: next }); }} />
       ) : (
         <div className="rounded-xl border border-line p-3">

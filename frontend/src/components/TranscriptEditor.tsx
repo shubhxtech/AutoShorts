@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, RotateCcw, Scissors, Undo2 } from "lucide-react";
 import type { Clip } from "../api";
 import type { VirtualPlayer } from "../hooksVirtual";
-import { isPlaying, toVirtual } from "../virtualCut";
+import { inScript, isPlaying, toVirtual, type CaptionScript } from "../virtualCut";
 import { useToast } from "./ui";
 
 /** Edit the video by editing its words: select some and delete them, and that footage is gone from the clip. */
-export function TranscriptEditor({ clip, vp, edits, onEdit, disabled }: {
-  clip: Clip; vp: VirtualPlayer; edits: Record<string, string>; onEdit: (next: Record<string, string>) => void; disabled?: boolean;
+export function TranscriptEditor({ clip, vp, edits, onEdit, disabled, script }: {
+  clip: Clip; vp: VirtualPlayer; edits: Record<string, string>; onEdit: (next: Record<string, string>) => void; disabled?: boolean; script?: CaptionScript | null;
 }) {
   const toast = useToast();
-  const words = clip.words || [];
+  const words = useMemo(() => inScript(clip.words || [], script), [clip.words, script]);
   const [sel, setSel] = useState<[number, number] | null>(null);        // anchor, focus (positions in `words`)
   const [typing, setTyping] = useState<number | null>(null);
   const [now, setNow] = useState(-1);

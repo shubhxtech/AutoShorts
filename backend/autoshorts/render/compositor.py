@@ -200,7 +200,7 @@ class Master:
 
 
 def _master_key(moment: Moment, layout: str, a: float, b: float) -> str:
-    return f"{layout}:{round(a, 1)}:{round(b, 1)}:v2"
+    return f"{layout}:{round(a, 1)}:{round(b, 1)}:v3"
 
 
 def ensure_master(video: Video, moment: Moment, layout: str, need: tuple[float, float],
@@ -210,7 +210,7 @@ def ensure_master(video: Video, moment: Moment, layout: str, need: tuple[float, 
 
     for key, m in ((moment.meta or {}).get("masters") or {}).items():
         # (a few frames of tolerance: cut ranges round to the millisecond and can sit just outside)
-        if key.startswith(f"{layout}:") and key.endswith(":v2") and m["span0"] <= need[0] + 0.15 and m["span1"] >= need[1] - 0.15 \
+        if key.startswith(f"{layout}:") and key.endswith(":v3") and m["span0"] <= need[0] + 0.15 and m["span1"] >= need[1] - 0.15 \
                 and Path(m["path"]).exists() and Path(m["audio"]).exists():
             return Master(**m)
     dur = probe(video.file_path).duration or (need[1] + MARGIN)
@@ -431,7 +431,7 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
                         tl.emphasis, font_override=text.get("caption_font") or "",
                         edits=(text.get("caption_edits") or caption_edits),
                         size_scale=float(text.get("caption_scale") or 1.0), color=text.get("caption_color") or "",
-                        accent2=text.get("caption_accent2") or "")
+                        accent2=text.get("caption_accent2") or "", script=text.get("caption_script"))
     emoji = tl.emoji if text.get("emoji") is not False else []
     over = Overlays(hook=text.get("hook") if text.get("hook") is not None else spec.hook_text,
                     headline=text.get("headline") if text.get("headline") is not None else tl.headline,
@@ -543,6 +543,8 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
             enc.stdin.write(frame.tobytes())
             if i % 15 == 0:
                 progress(0.5 + 0.49 * i / max(1, n_frames), f"assembling {i}/{n_frames} frames")
+    except BrokenPipeError:
+        raise RuntimeError(f"the encoder stopped at frame {i} of {n_frames}: {enc.stderr.read().decode(errors='ignore')[-800:] or 'no reason given'}") from None
     finally:
         for rd in readers.values():
             rd.close()

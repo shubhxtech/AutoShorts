@@ -5,6 +5,21 @@ export type Piece = { b0: number; b1: number; v0: number; kind: string };
 export type Stretch = Omit<Piece, "v0">;
 export type Word = [index: number, text: string, start: number, end: number, prob: number];
 
+export type CaptionScript = { id: string; words: Record<string, string>; stress?: number[] | null };
+
+/** The words as shown in the chosen script. Mirrors in_script in captions.py: a translation leaves some places empty,
+ *  and the word before stays up for as long as they were spoken. */
+export function inScript(words: Word[], script?: CaptionScript | null): Word[] {
+  if (!script?.words) return words;
+  const out = words.map((w) => [w[0], script.words[String(w[0])] ?? w[1], w[2], w[3], w[4]] as Word);
+  let last: Word | null = null;
+  for (const w of out) {
+    if (w[1].trim()) last = w;
+    else if (last && w[2] - last[3] <= 0.35) last[3] = Math.max(last[3], w[3]);
+  }
+  return out;
+}
+
 const TINY = 0.04;            // shorter leftovers are dropped, as the renderer does
 const KEEP = 0.06;            // breathing room left next to a word that stays
 

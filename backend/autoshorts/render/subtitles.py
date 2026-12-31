@@ -24,6 +24,8 @@ def final_words(clip: Clip, video: Video | None) -> list[tuple[str, float, float
         words = [(w.index, w.text, w.start, w.end) for w in E.from_ranges(source, ranges).words]
     else:
         words = [tuple(w[:4]) for w in (clip.render_stats or {}).get("words", [])]
+    script = (((clip.meta or {}).get("overlay") or {}).get("caption_script") or {}).get("words") or {}
+    words = [(i, script.get(str(i), text), a, b) for i, text, a, b in words]
     edits = {**(clip.caption_edits or {}), **(((clip.meta or {}).get("overlay") or {}).get("caption_edits") or {})}
     out = [(str(edits.get(str(i), text)).strip(), float(a), float(b)) for i, text, a, b in words]
     return [w for w in out if w[0]]

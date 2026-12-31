@@ -48,6 +48,37 @@ class DirectedScore(MomentScore):
     _r = field_validator("relevance", mode="before")(lambda v: _clamp10(v))
 
 
+class BriefScore(MomentScore):
+    """Used when the show has a brief saying what to look for."""
+    fit: float = Field(5, description="0-10: how well the excerpt matches what the creator's brief looks for")
+
+    _f = field_validator("fit", mode="before")(lambda v: _clamp10(v))
+
+
+class BriefDirectedScore(BriefScore, DirectedScore):
+    pass
+
+
+class LineLabel(BaseModel):
+    line: int
+    topic: str = Field(description="what this line is about, 2-4 words")
+    item: str = Field(description="the never-pick item it belongs to, copied from the list, or 'none'")
+
+
+class LineLabels(BaseModel):
+    labels: list[LineLabel] = Field(description="one entry for every line, in order")
+
+
+# Labelling every line, not "should this be left out?": asked that, small models say yes to anything they find dull.
+AVOID_SYSTEM = """You sort the lines of a video transcript. For every line, say what it is about, then which item of the creator's never-pick list it belongs to, or 'none'.
+A line that is part of an advert, a rant or a goodbye belongs to that item too, even if it doesn't say the word. A line that is only boring, technical or slow is 'none'."""
+
+
+def avoid_prompt(lines: list[tuple[int, float, str]], avoid: str) -> str:
+    body = "\n".join(f"[{n}] {text}" for n, _t, text in lines)
+    return f"Never-pick list: {avoid}\n\nTranscript (line number, text):\n{body}\n\nLabel every line."
+
+
 def _asked(topic: str) -> str:
     return f"The user asked for clips about: {topic}\n" if topic else ""
 
@@ -59,13 +90,13 @@ A great clip opens with a strong line (no "and", "so", "but", or pronouns that r
 Score "standalone" and "payoff" low if the excerpt starts mid-answer or stops before the point is made: incomplete clips are what make viewers swipe."""
 
 
-def score_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, topic: str = "",
+def score_prompt(lines: list[tuple[int, float, str]], title: str, page: str, topic: str = "",
                  length: tuple[float, float] | None = None) -> str:
     body = "\n".join(f"[{n}] ({t:.0f}s) {text}" for n, t, text in lines)
     first, last = lines[0][0], lines[-1][0]
     size = f"between {length[0]:.0f} and {length[1]:.0f} seconds" if length else "at least 20 seconds"
     judge = "\nScore relevance strictly: does the excerpt itself discuss what the user asked for?" if topic else ""
-    return (f"Episode: {title or 'untitled'}\nPage niche: {niche or 'general'}\n{_asked(topic)}\n"
+    return (f"Episode: {title or 'untitled'}\n{page}\n{_asked(topic)}\n"
             f"Transcript excerpt (line number, seconds from excerpt start, text):\n{body}\n\n"
             f"Score this excerpt as a short clip. best_start and best_end must be line numbers between {first} and {last}; "
             f"tighten the clip if a different start makes a stronger hook or the ending drags, keeping it {size}.{judge}")
@@ -100,14 +131,15 @@ Hooks are short, punchy, specific to what is actually said, and make the viewer 
 Write natural, platform-native copy. Avoid generic phrases like "you won't believe" unless it truly fits."""
 
 
-def creative_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, language: str) -> str:
+def creative_prompt(lines: list[tuple[int, float, str]], title: str, page: str, language: str) -> str:
     body = "\n".join(f"[{n}] ({t:.0f}s) {text}" for n, t, text in lines)
     lang_note = {
         "hi": "Write hooks, titles and captions in natural Hinglish (Hindi written in Latin script, mixed with English) as Indian creators do.",
         "hinglish": "Write hooks, titles and captions in natural Hinglish (Hindi written in Latin script, mixed with English).",
         "hindi_devanagari": "Write hooks and titles in Hindi using Devanagari script (common English words like 'habit' may stay in English). Hashtags in English.",
+        "english": "The transcript is Hindi but the captions will be English: write hooks, titles and captions in natural English. Emphasis words stay as they are in the transcript.",
     }.get(language, f"Write in the same language as the transcript (language code: {language or 'en'}).")
-    return (f"Episode: {title or 'untitled'}\nPage niche: {niche or 'general'}\n{lang_note}\n\n"
+    return (f"Episode: {title or 'untitled'}\n{page}\n{lang_note}\n\n"
             f"Clip transcript (line number, seconds from clip start, text):\n{body}\n\n"
             "Write the packaging for this clip. Hook styles: question, bold_claim, curiosity_gap, story, stat, "
             "controversy, warning, relatable. The emphasis words and emoji keys must be words that appear in the transcript.")
@@ -129,7 +161,7 @@ You skim a section of an episode and pick the moments worth turning into Shorts/
 Each pick must stand alone (no "as I said before"), open on a line that hooks instantly, and end on a payoff. 20-60 seconds is ideal. Skip intros, ads, small talk and housekeeping."""
 
 
-def scout_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, topic: str = "",
+def scout_prompt(lines: list[tuple[int, float, str]], title: str, page: str, topic: str = "",
                  length: tuple[float, float] | None = None, used: list[tuple[int, int]] | None = None) -> str:
     body = "\n".join(f"[{n}] ({t / 60:.0f}:{t % 60:02.0f}) {text}" for n, t, text in lines)
     ask = "Pick the best clips in this section."
@@ -140,7 +172,7 @@ def scout_prompt(lines: list[tuple[int, float, str]], title: str, niche: str, to
         ask += f" Each clip should run {length[0]:.0f}-{length[1]:.0f} seconds."
     if used:
         ask += " These lines already have clips, so pick other parts: " + ", ".join(f"{a}-{b}" for a, b in used) + "."
-    return (f"Episode: {title or 'untitled'}\nNiche: {niche or 'general'}\n{_asked(topic)}\nSection of the transcript "
+    return (f"Episode: {title or 'untitled'}\n{page}\n{_asked(topic)}\nSection of the transcript "
             f"(line number, timestamp, text):\n{body}\n\n{ask}")
 
 

@@ -20,7 +20,7 @@ The dashboard preview has the same table (OverlayPreview.tsx); a test keeps the 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -99,13 +99,33 @@ WEAK_END = {"the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at", 
             "his", "her", "their", "is", "was", "so", "if", "as", "by", "from"}
 
 
+def in_script(words: list[OutWord], script: dict | None) -> list[OutWord]:
+    """The words as shown in the chosen script (see captionscript.py). A translation leaves some places empty: those
+    are skipped, and the word before stays up for as long as they were spoken."""
+    if not script or not script.get("words"):
+        return words
+    shown = script["words"]
+    out = [replace(w, text=shown.get(str(w.index), w.text)) for w in words]
+    last = None
+    for w in out:
+        if w.text.strip():
+            last = w
+        elif last is not None and w.start - last.end <= 0.35:
+            last.end = max(last.end, w.end)
+    return out
+
+
 def chunk_words(words: list[OutWord], style: CaptionStyle) -> list[Chunk]:
     chunks: list[Chunk] = []
     cur: list[int] = []
     chars = 0
     limit = style.max_words * style.lines
+    before = None                                    # the last word that is actually shown
     for i, w in enumerate(words):
-        gap = w.start - words[i - 1].end if i else 0
+        if not w.text.strip():
+            continue
+        gap = w.start - words[before].end if before is not None else 0
+        before = i
         n = len(w.text)
         full = len(cur) >= limit or chars + n > style.max_chars * style.lines
         if cur and (full or gap > 0.35 or re.search(r"[.!?…।]$", words[cur[-1]].text)
@@ -131,7 +151,11 @@ def chunk_words(words: list[OutWord], style: CaptionStyle) -> list[Chunk]:
 class CaptionTrack:
     def __init__(self, words: list[OutWord], style_name: str, brand: str, emphasis: set[int],
                  frame_w: int = 1080, frame_h: int = 1920, font_override: str = "", edits: dict | None = None,
-                 y_override: float | None = None, size_scale: float = 1.0, color: str = "", accent2: str = ""):
+                 y_override: float | None = None, size_scale: float = 1.0, color: str = "", accent2: str = "",
+                 script: dict | None = None):
+        words = in_script(words, script)
+        if script and script.get("stress") is not None:
+            emphasis = {i for i, w in enumerate(words) if w.index in set(script["stress"])}
         self.style = STYLES.get(style_name, STYLES["bold"])
         self.words = words
         self.brand = hex_rgba(brand)

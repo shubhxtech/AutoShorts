@@ -12,7 +12,8 @@ from .render.compositor import RenderSpec
 
 def plan_variants(moment: Moment, n: int | None = None, look: dict | None = None) -> list[RenderSpec]:
     """`look`: the one you chose (see looks.py). Versions then differ in hook, length and opening, not in style."""
-    n = int(n or settings.get("variants_per_moment") or 3)
+    picked = bool((moment.meta or {}).get("custom"))              # by you, from the transcript: one version, your hook first
+    n = 1 if picked else int(n or settings.get("variants_per_moment") or 3)
     rng = random.Random(moment.id or 0)
     hooks = moment.hooks or [{"text": moment.title, "style": moment.hook_style or "bold_claim"}]
     has_tight = (moment.tight_start_s is not None and moment.tight_end_s is not None and
@@ -55,7 +56,7 @@ def plan_variants(moment: Moment, n: int | None = None, look: dict | None = None
         cap = pick("caption_style", captions or PRESET_CAPTIONS[preset])
         length = pick("length_bucket", lengths)
         opening = pick("opening", openings)
-        hook = hook_for(style, used_hooks)
+        hook = hooks[0]["text"] if picked else hook_for(style, used_hooks)
         key = (hook, cap, length, opening, preset)
         if key in seen:
             continue

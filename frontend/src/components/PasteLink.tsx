@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { api, fmt, uploadVideo, type Account, type Video } from "../api";
 import { useApi } from "../hooks";
 import { LookPicker, lookName, useLooks } from "./Looks";
+import { ShowSelect, useShows } from "./Shows";
 import { EMPTY_REQUEST, RequestFields, toRequest, validRequest, type RequestForm } from "./RequestFields";
 import { Platform, Toggle, useToast } from "./ui";
 
@@ -37,6 +38,9 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
   const [more, setMore] = useState(false);
   const [nudge, setNudge] = useState(false);
   const { data: looks } = useLooks();
+  const { data: shows, reload: reloadShows } = useShows();
+  const [showId, setShowId] = useState<number | null>(() => Number(localStorage.getItem("as-show")) || null);
+  const show = shows?.find((x) => x.id === showId) || null;      // a deleted show simply stops applying
   const [look, setLook] = useState("");                         // "" = your default
   const [picking, setPicking] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -84,7 +88,7 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
         upload_id = (await uploadVideo(file, setSent, upload.current.signal)).id;
       }
       const res = await api.post<{ video: Video; duplicate: boolean; started: boolean }>("/quick", {
-        url, upload_id, look, request: toRequest(ask), rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
+        url, upload_id, look, show_id: show?.id ?? null, request: toRequest(ask), rights_type: rights, attest, proof_url: proof, credit_text: credit, niche,
         caption_script: hinglish ? "latin" : "native", accounts: pages, auto_publish: auto, auto_publish_top: top,
       });
       if (res.duplicate && !res.started) {
@@ -136,8 +140,13 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
           {busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />} Make clips
         </button>
       </div>
-      <div className="px-5 pb-5"><RequestFields value={ask} onChange={setAsk} /></div>
+      <div className="px-5 pb-5"><RequestFields value={ask} onChange={setAsk} usual={show || undefined} /></div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line bg-raised/50 px-5 py-3 text-sm">
+        <ShowSelect shows={shows || []} looks={looks} value={show} onChange={(x) => {
+          setShowId(x?.id ?? null);
+          try { x ? localStorage.setItem("as-show", String(x.id)) : localStorage.removeItem("as-show"); } catch { /* private window */ }
+          reloadShows();
+        }} />
         <select className="input !w-auto !py-1.5" value={rights} onChange={(e) => setRights(e.target.value)} aria-label="Rights">
           {RIGHTS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select>
@@ -147,10 +156,10 @@ export function PasteLink({ onQueued }: { onQueued?: () => void }) {
         </label>
         {nudge && <span className="text-xs text-brand">Confirm this to start.</span>}
         <button type="button" className="btn-ghost ml-auto !px-2 !py-1 text-xs" onClick={() => setPicking(true)} disabled={!looks}>
-          <Palette size={14} /> Look: {lookName(looks, look || looks?.default)}</button>
+          <Palette size={14} /> Look: {lookName(looks, look || show?.look || looks?.default)}</button>
         <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>
       </div>
-      {looks && <LookPicker open={picking} onClose={() => setPicking(false)} catalog={looks} value={look || looks.default} onPick={(l) => setLook(l?.id || "auto")} />}
+      {looks && <LookPicker open={picking} onClose={() => setPicking(false)} catalog={looks} value={look || show?.look || looks.default} onPick={(l) => setLook(l?.id || "auto")} />}
       {(more || needsProof) && (
         <div className="grid gap-3 border-t border-line px-5 py-4 md:grid-cols-4">
           {needsProof && (

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { Clip } from "../api";
 import type { VirtualPlayer } from "../hooksVirtual";
-import { toVirtual, virtualWords } from "../virtualCut";
+import { toVirtual, virtualWords, inScript } from "../virtualCut";
 import { STYLES, captionChunks, type OverlayEdits } from "./OverlayPreview";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -174,8 +174,9 @@ export function EditorTimeline({ clip, video, vp, edits, onTrim, busy, extra }: 
 
   const draftCuts: number[] = clip.render_stats?.boundaries || [];
   const style = STYLES[edits?.caption_style || clip.caption_style] || STYLES.clean;
-  const chunks = useMemo(() => (vWords.length ? captionChunks(vWords, style) : []), [vWords, style]);
-  const textOf = (i: number) => (edits?.caption_edits?.[String(vWords[i][0])] ?? vWords[i][1]);
+  const shown = useMemo(() => inScript(vWords, edits?.caption_script), [vWords, edits?.caption_script]);
+  const chunks = useMemo(() => (shown.length ? captionChunks(shown, style) : []), [shown, style]);
+  const textOf = (i: number) => (edits?.caption_edits?.[String(shown[i][0])] ?? shown[i][1]);
   const hookEnd = edits?.hook_style === "none" ? 0 : spec?.hook_seconds || 0;
   const cards = (clip.render_stats?.cards || []).flatMap((c: any) => toVirtual(c.start, vp.pieces).map((v) => (
     { start: v, end: v + (c.end - c.start), kind: c.kind || "card", text: c.text || c.label || "" })));

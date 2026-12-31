@@ -97,7 +97,7 @@ export type Clip = {
   meta: Record<string, any>; caption_edits: Record<string, string>; target_accounts: number[];
   render_stats: Record<string, any>; words: [number, string, number, number, number][];
   moment: { title: string; scores: Record<string, number>; final_score: number; reason: string; hooks: Hook[]; text: string; start_s: number; end_s: number; punchline_s?: [number, number] | null } | null;
-  posts: Post[]; created_at: string; faceless?: boolean; voice?: string; base_url?: string; base_poster?: string; needs_burn?: boolean;
+  posts: Post[]; created_at: string; faceless?: boolean; voice?: string; base_url?: string; base_poster?: string; needs_burn?: boolean; script?: string;
   overlay_spec?: import("./components/OverlayPreview").OverlaySpec | null; overlay?: import("./components/OverlayPreview").OverlayEdits; siblings?: { id: number; variant: string; status: string; thumb_url: string }[];
 };
 
@@ -124,7 +124,7 @@ export type Source = {
   credit_link: string; revenue_terms: string; payout_per_1k: number | null; expires_at: string | null; active: boolean;
   niche: string; language: string; caption_script: string; watch: boolean; watch_interval_hours: number;
   auto_ingest: boolean; min_viral_score: number; max_video_age_days: number; max_ingest_per_check: number;
-  min_duration_s: number; last_checked_at: string | null; rights: Rights; video_count: number; processed_count: number;
+  min_duration_s: number; show_id: number | null; last_checked_at: string | null; rights: Rights; video_count: number; processed_count: number;
 };
 
 export type Video = {

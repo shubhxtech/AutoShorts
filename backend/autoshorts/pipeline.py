@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlmodel import select
 
-from . import logs, looks, rights, settings
+from . import captionscript, logs, looks, rights, settings
 from .config import paths
 from .db import save, session
 from .ingest import listing, viral
@@ -323,6 +323,8 @@ def render_moment(ctx: JobContext, p: dict) -> None:
     if moment is None or video is None:
         return
     rights.require(src)
+    if (moment.meta or {}).get("custom") and not moment.meta.get("packaged"):
+        moment = _prepare_picked(moment, video, src, ctx)
     look_id, look = looks.for_video(video, src)
     specs = plan_variants(moment, look=look)
     letters = "ABCDEFGH"
@@ -343,6 +345,8 @@ def render_moment(ctx: JobContext, p: dict) -> None:
         clip.status = "rendering"
         clip = save(clip)
         render_one(clip, moment, video, src, spec, ctx, k / len(specs), (k + 1) / len(specs))
+        if src.caption_script == "english":
+            captionscript.keep_up(clip.id, "english")
     # Update the status only: rendering added cached plans and masters to the row's metadata, and saving
     # this (older) copy of the moment would throw them away.
     with session() as s:
@@ -352,6 +356,22 @@ def render_moment(ctx: JobContext, p: dict) -> None:
             s.add(mm)
             s.commit()
     _finish_video_if_done(video.id)
+
+
+def _prepare_picked(moment: Moment, video: Video, src: Source, ctx: JobContext) -> Moment:
+    """A passage picked from the transcript gets what the miner's clips get: exact word timing, a hook and post text."""
+    from .mining.miner import package
+
+    ctx.progress(0.02, "writing a hook for your clip")
+    wav = paths().work / str(video.id) / "audio16k.wav"
+    if settings.get("forced_alignment") and wav.exists():
+        try:
+            from .understand.align import align_ranges
+
+            align_ranges(wav, Path(video.transcript_path), [(moment.start_s - 3.5, moment.end_s)], video.language)
+        except Exception as exc:
+            log.warning("forced alignment skipped: %s", exc)
+    return package(moment, video, src)
 
 
 def _finish_video_if_done(video_id: int) -> None:
@@ -493,6 +513,7 @@ def rerender_clip(ctx: JobContext, p: dict) -> None:
     clip.status = "rendering"
     save(clip)
     render_one(clip, moment, video, src, spec, ctx)
+    captionscript.keep_up(clip.id)
     # Once the video's last re-render finishes, mark it ready again (no notifications or auto-posting:
     # those already happened when it was first made).
     with session() as s:

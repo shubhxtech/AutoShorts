@@ -12,10 +12,10 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
-from .. import config, rights, settings
+from .. import captionscript, config, rights, settings
 from ..db import get_session, save
 from ..jobs.queue import cancel as cancel_job
 from ..jobs.queue import enqueue, run_now
@@ -33,6 +33,7 @@ from ..models import (
     MetricSnapshot,
     Moment,
     Post,
+    Show,
     Source,
     Video,
     utcnow,
@@ -194,6 +195,7 @@ class SourceIn(BaseModel):
     auto_publish: bool = False
     auto_publish_top: int = 3
     target_accounts: list[int] = []
+    show_id: int | None = None
 
 
 def _source_out(src: Source, s: Session) -> dict:
@@ -272,6 +274,58 @@ def check_source_now(sid: int):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- shows
+
+class ShowIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    about: str = Field("", max_length=600)
+    want: str = Field("", max_length=600)
+    avoid: str = Field("", max_length=600)
+    niche: str = Field("", max_length=80)
+    look: str = ""
+    credit_text: str = Field("", max_length=120)
+    language: str = "auto"
+    caption_script: Literal["native", "latin", "english"] = "native"
+    cta_keyword: str = Field("", max_length=30)
+    min_s: float | None = Field(None, ge=5, le=170)
+    max_s: float | None = Field(None, ge=10, le=180)
+    count: int | None = Field(None, ge=1, le=20)
+
+
+@router.get("/shows")
+def list_shows(s: Session = Depends(get_session)):
+    return [dump(x) for x in s.exec(select(Show).order_by(Show.name)).all()]
+
+
+@router.post("/shows")
+def create_show(body: ShowIn, s: Session = Depends(get_session)):
+    return dump(save(Show(**body.model_dump()), s))
+
+
+@router.put("/shows/{sid}")
+def update_show(sid: int, body: ShowIn, s: Session = Depends(get_session)):
+    show = s.get(Show, sid)
+    if not show:
+        raise HTTPException(404)
+    for k, v in body.model_dump().items():
+        setattr(show, k, v)
+    return dump(save(show, s))
+
+
+@router.delete("/shows/{sid}")
+def delete_show(sid: int, s: Session = Depends(get_session)):
+    """Its videos and clips stay."""
+    show = s.get(Show, sid)
+    if not show:
+        raise HTTPException(404)
+    for src in s.exec(select(Source).where(Source.show_id == sid)).all():
+        src.show_id = None
+        s.add(src)
+    s.delete(show)
+    s.commit()
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- paste a link
 
 class QuickIn(BaseModel):
@@ -291,7 +345,8 @@ class QuickIn(BaseModel):
     auto_publish: bool = False
     auto_publish_top: int = 3
     cta_keyword: str = ""
-    look: str = ""                   # a look's id, "auto", or "" for your default
+    look: str = ""                   # a look's id, "auto", or "" for the show's, then your default
+    show_id: int | None = None       # its brief and usual choices apply
     request: ClipRequest = ClipRequest()     # what the clips should be about, how long, how many, from which part
 
 
@@ -362,6 +417,10 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
         if body.look:
             existing.look = body.look                      # for the clips found from now on
             save(existing, s)
+        if body.show_id and s.get(Show, body.show_id):
+            owner = s.get(Source, existing.source_id)
+            owner.show_id = body.show_id
+            save(owner, s)
         if existing.status in ("discovered", "skipped"):
             existing.status, existing.error, existing.request = "queued", "", body.request.saved()
             save(existing, s)
@@ -374,6 +433,12 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
         return {"source": _source_out(s.get(Source, existing.source_id), s), "video": _video_out(existing, s),
                 "duplicate": True, "started": started}
     meta = {} if is_file else _quick_meta(url)
+    show = s.get(Show, body.show_id) if body.show_id else None
+    if show:                                               # the show fills in what you left out
+        for k in ("niche", "credit_text", "cta_keyword"):
+            setattr(body, k, getattr(body, k) or getattr(show, k))
+        body.language = show.language if body.language == "auto" else body.language
+        body.caption_script = show.caption_script if body.caption_script == "native" else body.caption_script
     proof_notes = body.proof_notes or f"Rights confirmed by the account owner in the dashboard on {utcnow():%Y-%m-%d}"
     kind = "direct_url" if is_file else ("youtube_video" if ("youtube.com" in url or "youtu.be" in url) else "direct_url")
     title = uploads.title(upload) if upload else meta.get("title") or local.stem
@@ -385,7 +450,7 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                       niche=body.niche, language=body.language, caption_script=body.caption_script, watch=False,
                       auto_ingest=False, auto_publish=body.auto_publish, auto_publish_top=body.auto_publish_top,
                       cta_keyword=body.cta_keyword.strip(),
-                      target_accounts=body.accounts), s)
+                      target_accounts=body.accounts, show_id=show.id if show else None), s)
     if upload:
         # The upload becomes the library's own copy, so deleting the video later frees its space.
         local = config.paths().library / str(src.id) / f"upload_{body.upload_id}{upload.suffix}"
@@ -469,16 +534,22 @@ def get_video(vid: int, s: Session = Depends(get_session)):
 
 @router.get("/videos/{vid}/transcript")
 def video_transcript(vid: int, q: str = "", s: Session = Depends(get_session)):
+    from ..understand.translit import DEVANAGARI, romanise
+
     v = s.get(Video, vid)
-    if not v or not v.timeline_path:
+    if not v or not v.timeline_path or not Path(v.timeline_path).exists():
         raise HTTPException(404, "Not transcribed yet")
     tl = json.loads(Path(v.timeline_path).read_text())
     sents = tl["sentences"]
     if q:
         sents = [x for x in sents if q.lower() in x["text"].lower()]
-    return {"duration": tl["duration"], "sentences": [{k: x[k] for k in ("i", "s", "e", "text", "energy", "laughs",
-                                                                         "speaker") if k in x} for x in sents],
-            "energy": tl["energy"][::5], "hop": tl["hop"] * 5, "laughs": tl.get("laughs", [])}
+    out = [{k: x[k] for k in ("i", "s", "e", "text", "energy", "laughs", "speaker") if k in x} for x in sents]
+    for x in out:
+        if DEVANAGARI.search(x["text"]):
+            x["latin"] = romanise(x["text"])           # so "paisa" finds पैसा
+    playable = bool(v.file_path) and not v.source_deleted and Path(v.file_path).exists()
+    return {"duration": tl["duration"], "sentences": out, "energy": tl["energy"][::5], "hop": tl["hop"] * 5,
+            "laughs": tl.get("laughs", []), "min_s": float(settings.get("min_duration")), "media_url": f"/media/source/{vid}" if playable else ""}
 
 
 @router.post("/videos/{vid}/process")
@@ -630,16 +701,24 @@ def delete_video(vid: int, s: Session = Depends(get_session)):
 @router.post("/moments/custom")
 def custom_moment(video_id: int = Body(...), start: float = Body(...), end: float = Body(...),
                   hook: str = Body(""), s: Session = Depends(get_session)):
-    """Clip a hand-picked range (from the transcript view)."""
+    """Clip a passage you picked from the transcript."""
     v = s.get(Video, video_id)
-    if not v or not v.transcript_path:
+    if not v or not v.transcript_path or not v.timeline_path:
         raise HTTPException(404)
+    if v.source_deleted or not Path(v.file_path).exists():
+        raise HTTPException(400, "The original video is no longer on this computer, so new clips can't be made from it")
     rights.require(s.get(Source, v.source_id))
+    shortest = float(settings.get("min_duration"))
+    if not shortest <= end - start <= 180:
+        raise HTTPException(400, f"Pick a passage between {shortest:.0f} seconds and 3 minutes long")
     tl = json.loads(Path(v.timeline_path).read_text())
     text = " ".join(x["text"] for x in tl["sentences"] if x["s"] >= start - 0.1 and x["e"] <= end + 0.1)
+    hook = hook.strip()[:70]
+    # Its own batch, so only this clip is announced when it's done, not the ones already there.
+    batch = 1 + max((int((x.meta or {}).get("batch") or 0) for x in s.exec(select(Moment).where(Moment.video_id == video_id)).all()), default=-1)
     m = save(Moment(video_id=video_id, start_s=start, end_s=end, text=text, title=hook or text[:60],
-                    hooks=[{"text": hook or text[:60], "style": "bold_claim"}], status="selected",
-                    final_score=6.0, llm_score=6.0, meta={}), s)
+                    hooks=[{"text": hook or text[:60], "style": "bold_claim"}], status="selected", reason="You picked this passage",
+                    final_score=6.0, llm_score=6.0, meta={"custom": True, "batch": batch, **({"hook": hook} if hook else {})}), s)
     enqueue("render_moment", {"moment_id": m.id}, priority=8, dedupe_key=f"render:{m.id}")
     return dump(m)
 
@@ -653,6 +732,7 @@ def _clip_out(c: Clip, s: Session) -> dict:
     d["base_url"] = media_url(base) if base and Path(base).exists() else ""
     d["overlay_spec"] = (c.render_stats or {}).get("overlay")
     d["overlay"] = (c.meta or {}).get("overlay") or {}
+    d["meta"].pop("scripts", None)                      # every word in every language: only the one shown is needed
     from ..pipeline import needs_burn
 
     d["needs_burn"] = needs_burn(c)
@@ -662,6 +742,7 @@ def _clip_out(c: Clip, s: Session) -> dict:
     src = s.get(Source, c.source_id)
     v = s.get(Video, c.video_id)
     m = s.get(Moment, c.moment_id)
+    d["script"] = captionscript.current(c, (v.language if v else "") or "")
     d["rights"] = rights.badge(src)
     d["source_name"] = src.name if src else ""
     d["video_title"] = v.title if v else ""
@@ -906,6 +987,34 @@ def clip_filmstrip(cid: int, s: Session = Depends(get_session)):
         ffmpeg("-i", src, "-vf", f"fps={FILMSTRIP_FRAMES / dur:.4f},scale=-2:112,tile={FILMSTRIP_FRAMES}x1",
                "-frames:v", "1", "-q:v", "5", str(out))
     return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/clips/{cid}/script")
+def clip_script(cid: int, to: Literal["native", "latin", "english"] = Body(..., embed=True), s: Session = Depends(get_session)):
+    """Show the captions in another script. Made in the background the first time, then instant."""
+    C = captionscript
+    c = s.get(Clip, cid)
+    if not c:
+        raise HTTPException(404)
+    if not C.own_script(c):
+        raise HTTPException(400, "Only Hindi clips can switch between scripts")
+    if to == "native" or not C.missing(c, to):
+        C.switch(cid, to)
+        s.refresh(c)
+        return {"ready": True, "clip": _clip_out(c, s)}
+    enqueue("caption_script", {"clip_id": cid, "to": to}, priority=12, dedupe_key=f"script:{cid}")
+    return {"ready": False}
+
+
+@router.get("/clips/{cid}/script")
+def clip_script_state(cid: int, s: Session = Depends(get_session)):
+    c = s.get(Clip, cid)
+    if not c:
+        raise HTTPException(404)
+    j = s.exec(select(Job).where(Job.dedupe_key == f"script:{cid}").order_by(col(Job.id).desc())).first()
+    if j and j.status in ("queued", "running"):
+        return {"ready": False, "error": ""}
+    return {"ready": True, "error": (j.error.splitlines() or [""])[0][:300] if j and j.status == "failed" else "", "clip": _clip_out(c, s)}
 
 
 @router.post("/clips/{cid}/titles")

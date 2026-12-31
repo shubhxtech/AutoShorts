@@ -3,7 +3,7 @@
 // the final MP4 is burned by the backend with the same settings on approval.
 import { Fragment, RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fontStack, useCaptionFonts } from "../captionFonts";
-import { virtualWords, type Piece } from "../virtualCut";
+import { inScript, virtualWords, type CaptionScript, type Piece } from "../virtualCut";
 
 export type OverlaySpec = {
   duration: number; fps: number; brand: string; caption_style: string; caption_font: string; emphasis: number[];
@@ -17,7 +17,7 @@ export type LookValues = {
   caption_y: number | null; hook_style: string; hook_font: string; progress_bar: boolean; logo: string; logo_pos: string; logo_scale: number;
 };
 export type OverlayEdits = Partial<{
-  hook: string; headline: string; cta: string; emoji: boolean; end_card: boolean; caption_edits: Record<string, string>; hide_captions: boolean;
+  hook: string; headline: string; cta: string; emoji: boolean; end_card: boolean; caption_edits: Record<string, string>; hide_captions: boolean; caption_script: CaptionScript | null;
 } & LookValues>;
 export type Word = [number, string, number, number, number];
 
@@ -108,10 +108,12 @@ function fitCaption(texts: string[], weight: number, size: number, stack: string
 export function captionChunks(words: Word[], st: (typeof STYLES)[string]) {
   const out: { idx: number[]; start: number; end: number }[] = [];
   let cur: number[] = [];
-  let chars = 0;
+  let chars = 0, before = -1;                      // the last word that is actually shown
   const limit = st.maxWords * st.lines;
   words.forEach((w, i) => {
-    const gap = i ? w[2] - words[i - 1][3] : 0;
+    if (!w[1].trim()) return;
+    const gap = before >= 0 ? w[2] - words[before][3] : 0;
+    before = i;
     const full = cur.length >= limit || chars + w[1].length > st.maxChars * st.lines;
     const last = cur.length ? words[cur[cur.length - 1]][1] : "";
     if (cur.length && (full || gap > 0.35 || /[.!?…।]$/.test(last) || (cur.length >= 2 && /[,;:]$/.test(last)))) {
@@ -182,10 +184,15 @@ export function OverlayPreview({ spec, words: allWords, edits, video, onDragCapt
   const brand = s.brand || "#FFD400";
   const ew = edits.caption_edits || {};
   const textOf = (w: Word) => ew[String(w[0])] ?? w[1];
-  const { words, at } = useMemo(() => (pieces ? virtualWords(allWords, pieces) : { words: allWords, at: allWords.map((_, i) => i) }), [allWords, pieces]);
+  const script = edits.caption_script;
+  const { words, at } = useMemo(() => {
+    const cut = pieces ? virtualWords(allWords, pieces) : { words: allWords, at: allWords.map((_, i) => i) };
+    return { words: inScript(cut.words, script), at: cut.at };
+  }, [allWords, pieces, script]);
   const tc = pieces ? tv : t;                  // the clock the caption times are on
   const chunks = useMemo(() => captionChunks(words, st), [words, st]);
   const emph = useMemo(() => new Set(spec.emphasis || []), [spec.emphasis]);
+  const stress = useMemo(() => (script?.stress ? new Set(script.stress) : null), [script]);
   const d = clock?.current?.dur || spec.duration;
 
   // caption vertical position
@@ -278,7 +285,7 @@ export function OverlayPreview({ spec, words: allWords, edits, video, onDragCapt
         // Full-width row so the text wraps at the same width as the final render (an absolutely
         // positioned box at left:50% would shrink to half the frame).
         <div className="absolute inset-x-0 flex justify-center" style={{ top: 1920 * capY, transform: "translateY(-50%)" }}>
-        <CaptionWords texts={ch.idx.map((i) => textOf(words[i]))} emph={ch.idx.map((i) => emph.has(at[i]))} active={ch.idx.indexOf(active)}
+        <CaptionWords texts={ch.idx.map((i) => textOf(words[i]))} emph={ch.idx.map((i) => (stress ? stress.has(words[i][0]) : emph.has(at[i])))} active={ch.idx.indexOf(active)}
           look={s} pop={pop} onPointerDown={onDragCaption ? startDrag : undefined} />
         </div>
       )}

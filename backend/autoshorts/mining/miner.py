@@ -14,18 +14,24 @@ from ..db import session
 from ..models import Clip, Job, Moment, Source, Video
 from ..understand.signals import episode_keywords, norm_word
 from . import candidates as cand
+from .brief import Brief, brief_for
 from .prompts import (
+    AVOID_SYSTEM,
     CREATIVE_SYSTEM,
     HOOK_STYLES,
     REFINE_SYSTEM,
     SCORE_SYSTEM,
     SCOUT_SYSTEM,
+    BriefDirectedScore,
+    BriefScore,
     Creative,
     DirectedScore,
     Hook,
+    LineLabels,
     MomentScore,
     Refined,
     ScoutResult,
+    avoid_prompt,
     creative_prompt,
     refine_prompt,
     score_prompt,
@@ -75,11 +81,11 @@ def _template_creative(sents: list[dict], w: cand.Window, keywords: list[str]) -
                     emphasis=top, emoji={}, punchline_line=strongest)
 
 
-def _score_all(sents, windows: list[cand.Window], title: str, niche: str, req: ClipRequest,
+def _score_all(sents, windows: list[cand.Window], title: str, brief: Brief, req: ClipRequest,
                min_s: float) -> list[MomentScore | None]:
     """Score every candidate in one batched pass (several times faster than one call each)."""
-    schema = DirectedScore if req.topic else MomentScore
-    prompts = [score_prompt(_lines(sents, w.s0, w.s1, w.start), title, niche, req.topic, req.length) for w in windows]
+    schema = (BriefDirectedScore if brief.want else DirectedScore) if req.topic else BriefScore if brief.want else MomentScore
+    prompts = [score_prompt(_lines(sents, w.s0, w.s1, w.start), title, brief.text(), req.topic, req.length) for w in windows]
     kw = {"max_tokens": 700, "temperature": 0.2, "model": settings.get("llm_fast_model")}
     try:
         results = llm.structured_many(schema, SCORE_SYSTEM, prompts, **kw)
@@ -107,7 +113,7 @@ def _fit_bounds(res: MomentScore, w: cand.Window, sents, min_s: float) -> Moment
     return res
 
 
-def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: float,
+def _llm_scout(sents: list[dict], title: str, brief: Brief, min_s: float, max_s: float,
                progress: Callable[[float, str], None], window_words: int = 2200, req: ClipRequest | None = None,
                span: tuple[int, int] | None = None, taken: list[cand.Window] = ()) -> list[cand.Window] | None:
     """Let the LLM skim the whole episode (or the part you asked for) in overlapping sections and propose story arcs.
@@ -130,7 +136,7 @@ def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: f
     try:
         results = llm.structured_many(
             ScoutResult, SCOUT_SYSTEM,
-            [scout_prompt([(x["i"], x["s"], x["text"]) for x in sents[a:b + 1]], title, niche, req.topic, req.length,
+            [scout_prompt([(x["i"], x["s"], x["text"]) for x in sents[a:b + 1]], title, brief.text(), req.topic, req.length,
                           [(w.s0, w.s1) for w in taken if w.s0 <= b and w.s1 >= a]) for a, b in sections],
             max_tokens=900, temperature=0.3, model=settings.get("llm_fast_model"))
     except Exception as exc:
@@ -159,7 +165,6 @@ def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: f
     return out if any(r is not None for r in results) else None
 
 
-TERMINAL = (".", "?", "!", "…", "।", '."', '?"', '!"')
 # Hindi words a sentence can't start with (they attach to what came before).
 HINDI_CONTINUATION = {"ने", "को", "से", "का", "की", "के", "में", "पर", "कि", "भी", "तक", "वाला", "वाली", "वाले"}
 
@@ -172,13 +177,13 @@ def snap_to_sentences(sents: list[dict], lo: int, hi: int) -> tuple[int, int]:
         # Lowercase start (Latin), a Hindi postposition/conjunction start, or any non-Latin line after a fragment.
         return first.islower() or word in HINDI_CONTINUATION
 
-    while lo > 0 and not sents[lo - 1]["text"].rstrip().endswith(TERMINAL) and continues(sents[lo]["text"]) \
+    while lo > 0 and not cand.finished(sents[lo - 1]) and continues(sents[lo]["text"]) \
             and sents[hi]["e"] - sents[lo - 1]["s"] < 95:
         lo -= 1
     while lo > 0 and sents[lo]["text"].strip().split(" ")[0].strip(",") in HINDI_CONTINUATION \
             and sents[hi]["e"] - sents[lo - 1]["s"] < 95:
         lo -= 1
-    while hi + 1 < len(sents) and not sents[hi]["text"].rstrip().endswith(TERMINAL) \
+    while hi + 1 < len(sents) and not cand.finished(sents[hi]) \
             and sents[hi + 1]["e"] - sents[lo]["s"] < 95:
         hi += 1
     return lo, hi
@@ -224,6 +229,27 @@ def _refine_result(r, sents, lo: int, hi: int, a: int, b: int, min_s: float, max
             "sense": bool(r.makes_sense_alone), "hook": max(0.0, min(10.0, float(r.opening_hook or 5)))}
 
 
+def _ruled_out(sents: list[dict], spans: list[tuple[int, int]], avoid: str) -> list[bool]:
+    """True for the moments that are mostly something the brief says never to pick. If the check fails, nothing is."""
+    try:
+        results = llm.structured_many(LineLabels, AVOID_SYSTEM, [avoid_prompt(_lines(sents, a, b, 0), avoid) for a, b in spans],
+                                      max_tokens=1200, temperature=0.0, model=settings.get("llm_fast_model"))
+    except Exception as exc:
+        log.warning("couldn't check the brief's never-pick list: %s", exc)
+        return [False] * len(spans)
+
+    def words(text: str) -> set[str]:
+        return {norm_word(w)[:5] for w in re.split(r"[\s,;/-]+", text) if len(norm_word(w)) > 2} - {"none", "and", "the", "anyth", "about"}
+    listed, out = words(avoid), []
+    for (a, b), r in zip(spans, results):
+        bad = {x.line for x in r.labels if a <= x.line <= b and words(x.item) & listed} if r else set()
+        share = sum(sents[i]["e"] - sents[i]["s"] for i in bad) / max(0.1, sum(sents[i]["e"] - sents[i]["s"] for i in range(a, b + 1)))
+        if share >= 0.5:
+            log.info("left out lines %s-%s: %.0f%% of it is on the brief's never-pick list", a, b, share * 100)
+        out.append(share >= 0.5)
+    return out
+
+
 def weighted(scores: MomentScore, weights: dict[str, float]) -> float:
     return round(sum(getattr(scores, k) * v for k, v in weights.items()), 3)
 
@@ -253,7 +279,8 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
     sents = timeline["sentences"]
     if len(sents) < 3:
         return []
-    req = ClipRequest.model_validate(video.request or {})
+    brief = brief_for(src)
+    req = brief.fill(ClipRequest.model_validate(video.request or {}))
     min_s, max_s = req.length or (float(settings.get("min_moment_s")), float(settings.get("max_moment_s")))
     span = _span(sents, req)
     if span is None:
@@ -270,7 +297,7 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
     keep_n = req.count or int(settings.get("moments_per_video"))
     k = max(int(settings.get("llm_candidates_per_video")), keep_n * 3)
     use_llm = llm.available()
-    scouted = _llm_scout(sents, video.title, src.niche, min_s, max_s, progress, req=req, span=span, taken=taken) \
+    scouted = _llm_scout(sents, video.title, brief, min_s, max_s, progress, req=req, span=span, taken=taken) \
         if use_llm else None
     could_scout = scouted is not None
     scouted = [w for w in scouted or [] if free(w)]
@@ -296,12 +323,14 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
 
     scored: list[tuple[cand.Window, MomentScore, float]] = []
     progress(0.3, f"scoring {len(shortlist)} candidate moments")
-    llm_scores = _score_all(sents, shortlist, video.title, src.niche, req, min_s) if use_llm else [None] * len(shortlist)
+    llm_scores = _score_all(sents, shortlist, video.title, brief, req, min_s) if use_llm else [None] * len(shortlist)
     for w, res in zip(shortlist, llm_scores):
         if res is None:
             res = _heuristic_scores(w)
         rank = heur.index(w.heuristic) / max(1, len(heur) - 1)       # 0..1 heuristic percentile
         final = 0.8 * weighted(res, weights) + 0.2 * (rank * 10) if use_llm else weighted(res, weights)
+        if isinstance(res, BriefScore):
+            final = 0.75 * final + 0.25 * res.fit
         if isinstance(res, DirectedScore):
             if res.relevance < MIN_RELEVANCE:
                 continue                     # good or not, it isn't what you asked for
@@ -309,6 +338,11 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
         elif req.topic and use_llm:
             continue                         # the model never judged it, so we can't say it's on topic
         scored.append((w, res, round(final, 3)))
+
+    if use_llm and brief.avoid and scored:
+        progress(0.62, "leaving out what your brief rules out")
+        out = _ruled_out(sents, [(r.best_start, r.best_end) for _, r, _ in scored], brief.avoid)
+        scored = [x for x, bad in zip(scored, out) if not bad]
 
     from ..analytics.predictor import predict_moment
 
@@ -384,7 +418,7 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
             lo, hi = res.best_start, res.best_end
             keep_lines = [i for i in range(lo, hi + 1) if i not in set(edit_["drop"])]
             prompts.append(creative_prompt([(sents[i]["i"], sents[i]["s"] - sents[lo]["s"], sents[i]["text"]) for i in keep_lines],
-                                           video.title, src.niche, _creative_language(video, src)))
+                                           video.title, brief.text(), _creative_language(video, src)))
         try:
             packs = llm.structured_many(Creative, CREATIVE_SYSTEM, prompts, max_tokens=1400, temperature=0.6)
         except Exception as exc:
@@ -429,6 +463,39 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
     return moments
 
 
+def package(m: Moment, video: Video, src: Source) -> Moment:
+    """Hook, title and post text for a passage you picked yourself, written by the language model if it's running."""
+    sents = json.loads(Path(video.timeline_path).read_text())["sentences"]
+    transcript = json.loads(Path(video.transcript_path).read_text())
+    lo, hi = _lines_at(sents, m.start_s + 0.05, m.end_s - 0.05)
+    creative = None
+    if llm.available():
+        try:
+            creative = llm.structured(Creative, CREATIVE_SYSTEM, creative_prompt(
+                _lines(sents, lo, hi, sents[lo]["s"]), video.title, brief_for(src).text(), _creative_language(video, src)),
+                max_tokens=1400, temperature=0.6)
+        except Exception as exc:
+            log.warning("packaging failed: %s", exc)
+    no_llm = creative is None
+    if creative is None:
+        creative = _template_creative(sents, cand.Window(lo, hi, m.start_s, m.end_s), episode_keywords(transcript["words"], 30))
+    creative = _clean_creative(creative, transcript["words"], sents, lo, hi)
+    own = (m.meta or {}).get("hook") or ""
+    m.title = creative.title or m.title
+    m.hooks = [h.model_dump() for h in creative.hooks]
+    if own:
+        m.hooks = [{"text": own, "style": "bold_claim"}, *m.hooks]
+    m.emphasis, m.emoji = creative.emphasis, creative.emoji
+    m.meta = {**(m.meta or {}), "packaged": True, "youtube_title": creative.youtube_title, "youtube_description": creative.youtube_description,
+              "tags": creative.tags, "instagram_caption": creative.instagram_caption, "hashtags": creative.hashtags,
+              **({"no_llm": True} if no_llm else {})}
+    with session() as s:
+        s.add(m)
+        s.commit()
+        s.refresh(m)
+    return m
+
+
 def _span(sents: list[dict], req: ClipRequest) -> tuple[int, int] | None:
     """First and last sentence of the part of the video to search."""
     a, b = req.start_s or 0, req.end_s if req.end_s is not None else float("inf")
@@ -446,7 +513,7 @@ def _creative_language(video: Video, src: Source) -> str:
 
     lang = allowed_language((video.language or "en").lower())
     if lang == "hi":
-        return "hinglish" if src.caption_script == "latin" else "hindi_devanagari"
+        return {"latin": "hinglish", "english": "english"}.get(src.caption_script, "hindi_devanagari")
     return lang
 
 

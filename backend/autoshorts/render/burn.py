@@ -25,7 +25,7 @@ log = logs.get("burn")
 # Overrides the dashboard can change without re-rendering the base.
 LIVE_KEYS = {"caption_style", "caption_y", "caption_scale", "hook", "hook_style", "headline", "cta", "progress_bar",
              "emoji", "end_card", "brand", "caption_edits", "hide_captions", "caption_color", "caption_accent2",
-             "caption_font", "hook_font", "logo", "logo_pos", "logo_scale"}
+             "caption_font", "hook_font", "caption_script", "logo", "logo_pos", "logo_scale"}
 
 
 def merged(spec: dict, overrides: dict | None) -> dict:
@@ -43,7 +43,7 @@ def build(spec: dict, words: list, overrides: dict | None = None) -> tuple[Capti
     caps = CaptionTrack(ow, s.get("caption_style") or "clean", s.get("brand") or "#FFD400", set(s.get("emphasis") or []),
                         font_override=s.get("caption_font") or "", edits=s.get("caption_edits") or {},
                         size_scale=float(s.get("caption_scale") or 1.0), color=s.get("caption_color") or "",
-                        accent2=s.get("caption_accent2") or "")
+                        accent2=s.get("caption_accent2") or "", script=s.get("caption_script"))
     emoji = [EmojiPop(float(t), e) for t, e in (s.get("emoji") or [])] if s.get("emoji") is not False else []
     panels = [CardEvent(float(a), float(b), "", panel=True) for a, b in (s.get("panels") or [])]
     over = Overlays(hook=s.get("hook") or "", headline=s.get("headline") or "", credit=s.get("credit") or "",

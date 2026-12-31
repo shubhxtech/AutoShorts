@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Plus, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import { api, fmt, type Source } from "../api";
 import { useApi } from "../hooks";
+import { ShowSelect, useShows } from "../components/Shows";
+import { useLooks } from "../components/Looks";
 import { Empty, Field, Modal, Page, RightsBadge, Toggle, useToast } from "../components/ui";
 
 const KINDS: Record<string, string> = {
@@ -19,12 +21,14 @@ const BLANK: Partial<Source> = {
   proof_notes: "", allowed_platforms: ["youtube", "instagram"], credit_text: "", credit_link: "", revenue_terms: "",
   payout_per_1k: null, expires_at: null, active: true, niche: "", language: "auto", caption_script: "native",
   watch: true, watch_interval_hours: 6, auto_ingest: true, min_viral_score: 1.5, max_video_age_days: 30,
-  max_ingest_per_check: 2, min_duration_s: 300,
+  max_ingest_per_check: 2, min_duration_s: 300, show_id: null,
 };
 
 export default function Sources() {
   const toast = useToast();
   const { data, reload } = useApi<Source[]>("/sources", 15000);
+  const { data: shows, reload: reloadShows } = useShows();
+  const { data: looks } = useLooks();
   const [form, setForm] = useState<Partial<Source> | null>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
 
@@ -107,11 +111,13 @@ export default function Sources() {
                 <label key={p} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--brand)]" checked={(form.allowed_platforms || []).includes(p)}
                   onChange={(e) => set("allowed_platforms", e.target.checked ? [...(form.allowed_platforms || []), p] : (form.allowed_platforms || []).filter((x) => x !== p))} />{fmt.label(p)}</label>))}</div>
             </Field>
+            <div><span className="label">Show</span><ShowSelect shows={shows || []} looks={looks} value={shows?.find((x) => x.id === form.show_id) || null}
+              onChange={(x) => { set("show_id", x?.id ?? null); reloadShows(); }} /><div className="mt-1 text-xs text-mute">Its brief decides which moments are picked.</div></div>
             <Field label="Niche"><input className="input" value={form.niche || ""} onChange={(e) => set("niche", e.target.value)} /></Field>
             <Field label="Language"><select className="input" value={form.language} onChange={(e) => set("language", e.target.value)}>
               {[["auto", "Detect"], ["en", "English"], ["hi", "Hindi"], ["es", "Spanish"], ["pt", "Portuguese"], ["ar", "Arabic"]].map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <Field label="Hindi captions"><select className="input" value={form.caption_script} onChange={(e) => set("caption_script", e.target.value)}>
-              <option value="native">Devanagari</option><option value="latin">Hinglish (Latin script)</option></select></Field>
+              <option value="native">Devanagari</option><option value="latin">Hinglish (Roman letters)</option><option value="english">English (translated)</option></select></Field>
             <div className="space-y-3 md:col-span-2">
               <Toggle checked={!!form.watch} onChange={(v) => set("watch", v)} label="Watch for new videos" />
               {form.watch && (

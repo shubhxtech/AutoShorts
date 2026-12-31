@@ -78,6 +78,19 @@ def faceless_media(vid: int, name: str):
     return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/media/source/{vid}")
+def source_media(vid: int):
+    """The original video, to listen to a passage before clipping it."""
+    from ..db import session
+    from ..models import Video
+
+    with session() as s:
+        v = s.get(Video, vid)
+    if v is None or not v.file_path or not Path(v.file_path).is_file():
+        raise HTTPException(404)
+    return FileResponse(v.file_path)
+
+
 @app.get("/media/brand/{name}")
 def brand_media(name: str):
     from ..looks import logo_path

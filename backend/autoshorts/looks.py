@@ -145,7 +145,10 @@ def values_for(look: dict | None) -> dict:
 
 def for_video(video, src) -> tuple[str, dict | None]:
     """The look a video uses: its own choice, else the show's, else your default."""
-    for look_id in (getattr(video, "look", ""), getattr(src, "look", ""), settings.get("default_look")):
+    from .mining.brief import show_of
+
+    show = show_of(src)
+    for look_id in (video.look, show.look if show else "", settings.get("default_look")):
         if look_id == AUTO:
             return AUTO, None
         look = find(look_id or "")
