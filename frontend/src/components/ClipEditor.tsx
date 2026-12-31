@@ -5,10 +5,11 @@ import { api, fmt, type Account, type Clip } from "../api";
 import { Platform, RightsBadge, Score, StatusPill, Toggle, useToast } from "./ui";
 import { TranscriptEditor } from "./TranscriptEditor";
 import { VoicePicker } from "./VoicePicker";
-import type { OverlayEdits } from "./OverlayPreview";
+import { LookControls } from "./LookControls";
+import { STYLES, type OverlayEdits } from "./OverlayPreview";
 import type { VirtualPlayer } from "../hooksVirtual";
 
-const CAPTION_STYLES = ["clean", "bold", "karaoke", "pop", "boxed", "minimal", "chip"];
+const CAPTION_STYLES = Object.keys(STYLES);
 const PRESETS = [
   { id: "clean", label: "Clean (default)" },
   { id: "explainer", label: "Explainer (graphics on top)" },
@@ -200,18 +201,10 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
             <span className="label !mb-0">Text & captions · instant</span>
             <span className="text-[11px] text-mute">{live.saving ? "saving…" : clip.needs_burn ? "baked in when you approve" : "saved"}</span>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label><span className="label">Caption style</span>
-              <select className="input" value={live.edits.caption_style ?? clip.caption_style} onChange={(e) => live.update({ caption_style: e.target.value })}>
-                {CAPTION_STYLES.map((c) => <option key={c} value={c}>{fmt.label(c)}</option>)}
-              </select></label>
-            <label><span className="label">Caption size</span>
-              <input type="range" min={0.7} max={1.4} step={0.05} className="w-full accent-[var(--brand)]" value={live.edits.caption_scale ?? 1}
-                onChange={(e) => live.update({ caption_scale: Number(e.target.value) })} /></label>
-          </div>
+          <LookControls clip={clip} live={live} onChanged={onChanged} />
           <label className="block"><span className="label flex justify-between"><span>Caption position</span>
-            <button type="button" className="text-[11px] normal-case text-dim hover:text-ink" onClick={() => live.update({ caption_y: null })}>auto (follows face)</button></span>
-            <input type="range" min={0.12} max={0.86} step={0.01} className="w-full accent-[var(--brand)]" value={live.edits.caption_y ?? 0.68}
+            <button type="button" className="text-[11px] normal-case text-dim hover:text-ink" onClick={() => live.update({ caption_y: -1 })}>auto (follows face)</button></span>
+            <input type="range" min={0.12} max={0.86} step={0.01} className="w-full accent-[var(--brand)]" value={(live.edits.caption_y ?? -1) > 0 ? live.edits.caption_y! : 0.68}
               onChange={(e) => live.update({ caption_y: Number(e.target.value) })} />
             <span className="text-[11px] text-mute">Tip: drag the captions up or down on the video.</span></label>
           <label><span className="label">Title at the top</span>
@@ -224,8 +217,6 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
             <Toggle checked={(live.edits.end_card ?? clip.overlay_spec?.end_card) !== false} onChange={(v) => live.update({ end_card: v })} label="End card" />
             <Toggle checked={!live.edits.hide_captions} onChange={(v) => live.update({ hide_captions: !v })} label="Captions" />
           </div>
-          <label className="flex items-center gap-2 text-sm"><span className="label !mb-0">Brand colour</span>
-            <input type="color" className="h-7 w-12 rounded border border-line bg-transparent" value={live.edits.brand ?? clip.overlay_spec?.brand ?? "#FFD400"} onChange={(e) => live.update({ brand: e.target.value })} /></label>
         </div>
       )}
 

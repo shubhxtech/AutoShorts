@@ -95,6 +95,20 @@ SYSTEM_FALLBACK_FILES = [
 ]
 
 
+_ours: set[str] = set()          # fonts from fonts.py already in the collection, under their own name
+
+
+def _use(font: str) -> None:
+    """Add one of our fonts to the collection. It may have been uploaded or downloaded since this process started."""
+    if font in _ours or font in FONT_MAP:
+        return
+    from . import fonts
+
+    if fonts.known(font) and fonts.file_for(font):
+        _ours.add(font)
+        _collection.cache_clear()
+
+
 @lru_cache(maxsize=1)
 def _collection():
     import skia
@@ -107,6 +121,14 @@ def _collection():
         if tf is not None:
             provider.registerTypeface(tf)
             n += 1
+    from . import fonts
+
+    for name in sorted(_ours):
+        p = fonts.file_for(name)
+        tf = skia.Typeface.MakeFromFile(str(p)) if p else None
+        if tf is not None:
+            provider.registerTypeface(tf, skia.String(name) if hasattr(skia, "String") else name)
+            n += 1
     log.info("text: %d font files registered", n)
     fc = textlayout.FontCollection()
     fc.setDefaultFontManager(provider)
@@ -114,6 +136,10 @@ def _collection():
 
 
 def _style_for(font: str):
+    if font in _ours:
+        from . import fonts
+
+        return [font, "Montserrat", *FALLBACK_FAMILIES], fonts.weight(font), False
     fams, weight, condensed = FONT_MAP.get(font, ([font, "Montserrat", "Arial Black"], 800, False))
     return fams + FALLBACK_FAMILIES, weight, condensed
 
@@ -129,6 +155,7 @@ def _paragraph(spans, style, mode: str):
     import skia
     from skia import textlayout
 
+    _use(style.font)
     pstyle = textlayout.ParagraphStyle()
     builder = textlayout.ParagraphBuilder.make(pstyle, _collection(), skia.Unicode())
     fams, weight, condensed = _style_for(style.font)
@@ -143,7 +170,7 @@ def _paragraph(spans, style, mode: str):
             paint.setStyle(skia.Paint.kStroke_Style)
             paint.setStrokeWidth(style.stroke * 2)
             paint.setStrokeJoin(skia.Paint.kRound_Join)
-            paint.setColor(_color(style.stroke_color if sp.color[3] > 0 else (0, 0, 0, 0)))
+            paint.setColor(_color(style.stroke_color if sp.color[3] > 0 and not sp.box else (0, 0, 0, 0)))
         else:
             paint.setColor(_color(sp.color))
         ts.setForegroundPaint(paint)

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Route, Routes, useLocation } from "react-router-dom";
 import {
   BarChart3, Bell, BrainCircuit, CalendarClock, Clapperboard, Flame, Library, Menu, MessageSquare, Moon,
-  Pause, Play, Radar, Wand2, Settings as SettingsIcon, ShieldCheck, Sun, Users, Workflow, X,
+  Palette, Pause, Play, Radar, Wand2, Settings as SettingsIcon, ShieldCheck, Sun, Users, Workflow, X,
 } from "lucide-react";
 import { api, type Summary } from "./api";
 import { MemoryPanel } from "./components/MemoryPanel";
@@ -23,12 +23,14 @@ import Faceless from "./pages/Faceless";
 import FacelessProject from "./pages/FacelessProject";
 import ClipDetail from "./pages/ClipDetail";
 import VideoDetail from "./pages/VideoDetail";
+import LooksPage from "./pages/LooksPage";
 
 const NAV_GROUPS = [
   { title: "Make", items: [
     { to: "/", label: "Today", icon: Flame, end: true },
     { to: "/library", label: "Videos", icon: Library },
     { to: "/faceless", label: "Faceless studio", icon: Wand2 },
+    { to: "/looks", label: "Looks", icon: Palette },
   ] },
   { title: "Publish", items: [
     { to: "/review", label: "Review", icon: Clapperboard, badge: "review" as const },
@@ -125,6 +127,7 @@ export default function App() {
           <Route path="/comments" element={<Comments />} />
           <Route path="/jobs" element={<Jobs />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/looks" element={<LooksPage />} />
           <Route path="/faceless" element={<Faceless />} />
           <Route path="/faceless/:id" element={<FacelessProject />} />
           <Route path="*" element={<Today summary={summary} />} />

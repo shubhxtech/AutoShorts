@@ -124,7 +124,7 @@ def _ct_line(spans: list[Span], style: TextStyle, stroke_pass: bool):
         attr.addAttribute_value_range_(CoreText.kCTFontAttributeName, _ct_font(style.font, style.size * sp.scale), rng)
         if stroke_pass:
             width_pct = 100.0 * style.stroke * 2 / (style.size * sp.scale)
-            sc = style.stroke_color if sp.color[3] > 0 else (0, 0, 0, 0)
+            sc = style.stroke_color if sp.color[3] > 0 and not sp.box else (0, 0, 0, 0)
             attr.addAttribute_value_range_(CoreText.kCTStrokeWidthAttributeName, width_pct, rng)
             attr.addAttribute_value_range_(CoreText.kCTStrokeColorAttributeName, _cg_color(sc), rng)
             attr.addAttribute_value_range_(CoreText.kCTForegroundColorAttributeName, _cg_color((0, 0, 0, 0)), rng)
@@ -238,11 +238,21 @@ def font_exists(name: str) -> bool:
 
 
 def resolve_font(*names: str) -> str:
+    from . import fonts
+
+    ours = next((n for n in names if n and fonts.known(n)), "")
     if _backend() == "skia":
         from .text_skia import FONT_MAP
 
         # Every Mac font the editor uses has an open look-alike, so keep the first (most specific) choice.
-        return next((n for n in names if n in FONT_MAP), next((n for n in names if n), names[-1]))
+        first = next((n for n in names if n), names[-1])
+        if ours == first and fonts.file_for(ours):
+            return ours
+        return next((n for n in names if n in FONT_MAP), first)
+    if ours and _have_coretext():
+        fonts.register_coretext(ours)       # before anyone asks CoreText for it: a miss would be remembered
+        if ours not in fonts._registered:
+            names = tuple(n for n in names if n != ours) or names
     for n in names:
         if n and font_exists(n):
             return n

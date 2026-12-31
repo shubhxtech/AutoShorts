@@ -24,7 +24,8 @@ log = logs.get("burn")
 
 # Overrides the dashboard can change without re-rendering the base.
 LIVE_KEYS = {"caption_style", "caption_y", "caption_scale", "hook", "hook_style", "headline", "cta", "progress_bar",
-             "emoji", "end_card", "brand", "caption_edits", "hide_captions"}
+             "emoji", "end_card", "brand", "caption_edits", "hide_captions", "caption_color", "caption_accent2",
+             "caption_font", "hook_font", "logo", "logo_pos", "logo_scale"}
 
 
 def merged(spec: dict, overrides: dict | None) -> dict:
@@ -41,7 +42,8 @@ def build(spec: dict, words: list, overrides: dict | None = None) -> tuple[Capti
                   prob=float(w[4]) if len(w) > 4 else 1.0) for w in words]
     caps = CaptionTrack(ow, s.get("caption_style") or "clean", s.get("brand") or "#FFD400", set(s.get("emphasis") or []),
                         font_override=s.get("caption_font") or "", edits=s.get("caption_edits") or {},
-                        size_scale=float(s.get("caption_scale") or 1.0))
+                        size_scale=float(s.get("caption_scale") or 1.0), color=s.get("caption_color") or "",
+                        accent2=s.get("caption_accent2") or "")
     emoji = [EmojiPop(float(t), e) for t, e in (s.get("emoji") or [])] if s.get("emoji") is not False else []
     panels = [CardEvent(float(a), float(b), "", panel=True) for a, b in (s.get("panels") or [])]
     over = Overlays(hook=s.get("hook") or "", headline=s.get("headline") or "", credit=s.get("credit") or "",
@@ -49,13 +51,21 @@ def build(spec: dict, words: list, overrides: dict | None = None) -> tuple[Capti
                     duration=float(s["duration"]), hook_seconds=float(s.get("hook_seconds") or 0),
                     progress_bar=bool(s.get("progress_bar")), end_card=bool(s.get("end_card")),
                     cards=panels, emoji=emoji, flashes=[], cta_keyword=s.get("cta_keyword") or "",
-                    key_words=set(s.get("key_words") or []), hook_style=s.get("hook_style") or "native")
+                    key_words=set(s.get("key_words") or []), hook_style=s.get("hook_style") or "native",
+                    hook_font=s.get("hook_font") or "", logo=s.get("logo") or "",
+                    logo_pos=s.get("logo_pos") or "top-left", logo_scale=float(s.get("logo_scale") or 1.0))
     return caps, over, s
 
 
+def fixed_y(s: dict) -> float | None:
+    """Where you put the captions. None (or a negative number) follows the speaker's face."""
+    y = s.get("caption_y")
+    return float(y) if y is not None and float(y) > 0 else None
+
+
 def caption_y_at(s: dict, t: float) -> float:
-    if s.get("caption_y") is not None:
-        return float(s["caption_y"])
+    if fixed_y(s) is not None:
+        return fixed_y(s)
     track = s.get("caption_y_track") or []
     if not track:
         return 0.68

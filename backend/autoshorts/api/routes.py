@@ -291,7 +291,7 @@ class QuickIn(BaseModel):
     auto_publish: bool = False
     auto_publish_top: int = 3
     cta_keyword: str = ""
-    preset: str = ""
+    look: str = ""                   # a look's id, "auto", or "" for your default
     request: ClipRequest = ClipRequest()     # what the clips should be about, how long, how many, from which part
 
 
@@ -359,6 +359,9 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                                           col(Video.status).notin_(("deleted", "canceled", "failed")))).first()
     if existing:
         started = True
+        if body.look:
+            existing.look = body.look                      # for the clips found from now on
+            save(existing, s)
         if existing.status in ("discovered", "skipped"):
             existing.status, existing.error, existing.request = "queued", "", body.request.saved()
             save(existing, s)
@@ -395,7 +398,7 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                        url=str(local) if is_file else url, title=title,
                        channel=meta.get("channel", ""), thumbnail=meta.get("thumbnail", ""),
                        duration_s=float(meta.get("duration") or 0), view_count=int(meta.get("views") or 0),
-                       request=body.request.saved(), status="queued"), s)
+                       request=body.request.saved(), look=body.look, status="queued"), s)
     enqueue("process_video", {"video_id": video.id}, priority=10, dedupe_key=f"process:{video.id}")
     return {"source": _source_out(src, s), "video": _video_out(video, s), "duplicate": False, "started": True}
 
@@ -725,6 +728,7 @@ def edit_clip(cid: int, body: ClipEdit, s: Session = Depends(get_session)):
     ov = dict(meta.get("overlay") or {})
     if body.overlay is not None:
         ov.update({k: v for k, v in body.overlay.items()})
+        c.caption_style = ov.get("caption_style") or c.caption_style     # what you kept is what the optimizer learns from
     if body.hook_text is not None and body.hook_text != c.hook_text:
         c.hook_text = body.hook_text
         if live:
