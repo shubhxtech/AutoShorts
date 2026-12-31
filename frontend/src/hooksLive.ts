@@ -1,29 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Clip } from "./api";
+import { useDelayedSave } from "./hooksSave";
 import type { OverlayEdits } from "./components/OverlayPreview";
 
 /** Live text edits for a clip: applied instantly in the preview, saved quietly in the background. */
 export function useLiveEdits(clip: Clip | undefined) {
   const [edits, setEdits] = useState<OverlayEdits>({});
-  const [saving, setSaving] = useState(false);
-  const pending = useRef<OverlayEdits | null>(null);
-  const timer = useRef<number>();
   const id = clip?.id;
+  const { schedule, flush, saving } = useDelayedSave(600, id);
+  const latest = useRef<OverlayEdits>({});
 
-  useEffect(() => { setEdits(clip?.overlay || {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { latest.current = clip?.overlay || {}; setEdits(latest.current); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function update(patch: OverlayEdits) {
-    setEdits((e) => {
-      const next = { ...e, ...patch };
-      pending.current = next;
-      return next;
-    });
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => {
-      if (!id || !pending.current) return;
-      setSaving(true);
-      try { await api.patch(`/clips/${id}`, { overlay: pending.current, rerender: false }); } finally { setSaving(false); }
-    }, 600);
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
+    setEdits(next);
+    if (id) schedule(() => api.patch(`/clips/${id}`, { overlay: next, rerender: false }));
   }
-  return { edits, update, saving, live: !!clip?.base_url && !!clip?.overlay_spec };
+  return { edits, update, saving, flush, live: !!clip?.base_url && !!clip?.overlay_spec };
 }

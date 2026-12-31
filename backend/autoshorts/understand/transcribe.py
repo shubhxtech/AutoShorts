@@ -12,6 +12,7 @@ import inspect
 import json
 import re
 from collections.abc import Callable
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -93,16 +94,12 @@ def _faster_transcribe(chunk: np.ndarray, model: str, language: str | None) -> d
 
 
 def _engine():
-    try:
-        import mlx_whisper  # noqa: F401
+    # Looked up, not imported: the dashboard's health check asks this from the web server process.
+    if find_spec("mlx_whisper"):
         return _mlx_transcribe
-    except ImportError:
-        pass
-    try:
-        import faster_whisper  # noqa: F401
+    if find_spec("faster_whisper"):
         return _faster_transcribe
-    except ImportError as exc:
-        raise RuntimeError("No Whisper engine installed (mlx-whisper on Apple silicon, or faster-whisper)") from exc
+    raise RuntimeError("No Whisper engine installed (mlx-whisper on Apple silicon, or faster-whisper)")
 
 
 def build_sentences(words: list[dict], max_words: int = 40, pause_s: float = 0.9) -> list[dict]:

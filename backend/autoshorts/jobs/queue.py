@@ -75,6 +75,18 @@ def enqueue(kind: str, payload: dict | None = None, *, priority: int = 0, delay_
         return job
 
 
+def run_now(dedupe_key: str) -> bool:
+    """Bring a waiting job (usually an automatic retry minutes away) to the front, with its attempts reset."""
+    with session() as s:
+        job = s.exec(select(Job).where(Job.dedupe_key == dedupe_key, Job.status == "queued")).first()
+        if job is None:
+            return False
+        job.run_after, job.attempts, job.error = utcnow(), 0, ""
+        s.add(job)
+        s.commit()
+        return True
+
+
 def cancel(job_id: int) -> bool:
     with session() as s:
         job = s.get(Job, job_id)

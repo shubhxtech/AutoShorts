@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckSquare, Clapperboard, Eye, EyeOff, Grid3x3 } from "lucide-react";
-import { api, fmt, type Clip } from "../api";
+import { api, approveClips, approvedText, fmt, type Clip } from "../api";
 import { useApi, useKey } from "../hooks";
 import { PhoneFrame } from "../components/PhoneFrame";
 import { ClipEditor, useAccounts } from "../components/ClipEditor";
 import { OverlayPreview } from "../components/OverlayPreview";
 import { EditorTimeline, usePlayerWidth } from "../components/EditorTimeline";
+import { DownloadClip } from "../components/DownloadClip";
 import { useLiveEdits } from "../hooksLive";
 import { useVirtualPlayer } from "../hooksVirtual";
 import { Empty, Page, useToast } from "../components/ui";
@@ -40,11 +41,12 @@ export default function Review() {
 
   useEffect(() => setIdx(0), [tab]);
 
+  const flush = () => Promise.all([vp.flush(), live.flush()]);       // edits save after a short delay
+
   async function approve(ids: number[], accs: number[] = [], at?: string) {
     try {
-      const res = await api.post<{ clip_id: number; posts: unknown[] }[]>("/clips/approve", { ids, accounts: accs, at });
-      const n = res.reduce((s, r) => s + r.posts.length, 0);
-      toast("ok", n ? `Approved · ${n} post${n === 1 ? "" : "s"} scheduled` : "Approved (connect pages to schedule posts)");
+      await flush();
+      toast("ok", approvedText(await approveClips(ids, accs, at)));
       setData((d) => (d || []).filter((c) => !ids.includes(c.id)));
       setSelected([]);
     } catch (e) {
@@ -159,7 +161,7 @@ export default function Review() {
               <PhoneFrame ref={video} src={live.live ? clip.base_url! : clip.url} poster={live.live ? clip.base_poster || undefined : clip.thumb_url} muted={muted} safeZones={safe} maxWidth={pw}
                 caption={clip.meta?.instagram_caption || clip.hook_text}
                 overlay={live.live && clip.overlay_spec ? <OverlayPreview spec={clip.overlay_spec} words={clip.words} edits={live.edits} video={video}
-                  onDragCaption={(y) => live.update({ caption_y: Math.round(y * 100) / 100 })} clock={vp.clock} /> : null} />
+                  onDragCaption={(y) => live.update({ caption_y: Math.round(y * 100) / 100 })} clock={vp.clock} pieces={vp.pieces} /> : null} />
             )}
           </div>
 
@@ -177,6 +179,7 @@ export default function Review() {
               onTrim={(tr) => trim(clip, tr)}
               extra={<>
                 <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setSafe(!safe)}>{safe ? <EyeOff size={13} /> : <Eye size={13} />} Safe zones</button>
+                <DownloadClip key={clip.id} clip={clip} flush={flush} />
                 <span className="px-1 text-mute" title="J / K or ↑ ↓: next / previous clip · A approve · R reject">{Math.min(idx, clips.length - 1) + 1} / {clips.length}</span>
               </>} />
           </div>

@@ -44,6 +44,9 @@ def download(video: Video, src: Source, progress: Progress) -> Path:
                 shutil.copy2(p, target)
         return target
 
+    if not url.startswith("http"):
+        raise RuntimeError(f"The original file is no longer at {url}. Add the video again.")
+
     if src.kind == "drive":
         try:
             import gdown

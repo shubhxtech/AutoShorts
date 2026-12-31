@@ -1,0 +1,84 @@
+# Push a version tag to build a release:   git tag v0.4.0 && git push origin v0.4.0
+# Builds the Mac app and the Docker image, then leaves a draft release for you to check and publish.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag matches backend/VERSION
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: test "${GITHUB_REF_NAME#v}" = "$(cat backend/VERSION)" || { echo "::error::Tag $GITHUB_REF_NAME doesn't match backend/VERSION ($(cat backend/VERSION))"; exit 1; }
+
+  mac:
+    name: Mac app
+    needs: version
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: pip install skia-python            # draws the app icon
+      - run: PYTHON="$(which python)" ./macos/build.sh
+      - run: hdiutil verify dist/AutoShorts.dmg && codesign --verify --deep dist/AutoShorts.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist/AutoShorts.dmg
+          if-no-files-found: error
+
+  docker:
+    name: Docker image
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/shubhxtech/autoshorts
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE:${GITHUB_REF_NAME#v}" .
+      - name: Check it starts before publishing it
+        run: |
+          docker run -d --name as -p 127.0.0.1:3000:3000 "$IMAGE:${GITHUB_REF_NAME#v}"
+          for i in $(seq 60); do curl -sf http://localhost:3000/api/ping && break; sleep 2; done
+          curl -sf http://localhost:3000/api/ping
+          curl -sf http://localhost:3000/ | grep -q '<div id="root">'
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+      - name: Make it the default for docker compose
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: docker tag "$IMAGE:${GITHUB_REF_NAME#v}" "$IMAGE:latest" && docker push "$IMAGE:latest"
+
+  release:
+    name: Draft release
+    needs: [mac, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+      - run: gh release create "$GITHUB_REF_NAME" AutoShorts.dmg --draft --verify-tag --title "AutoShorts ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

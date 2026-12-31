@@ -4,9 +4,10 @@
 // re-renders; the backend assembles the real cut once, on approve.
 import { RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Clip } from "./api";
+import { useDelayedSave } from "./hooksSave";
+import { layout, restore, subtract, wordRange, type Piece } from "./virtualCut";
 
-/** A stretch of the draft video (draft seconds), placed at `v0` on the virtual timeline. */
-export type Piece = { b0: number; b1: number; v0: number; kind: string };
+export type { Piece } from "./virtualCut";
 export type VirtualClock = { v: number; dur: number; base: number };
 
 type Seg = { s0: number; s1: number; kind: string; o0: number; o1: number };
@@ -33,11 +34,6 @@ function draftToSrc(p: { b0: number; b1: number }, segs: Seg[]): [number, number
   const g = segs.find((s) => p.b0 >= s.o0 - 0.01 && p.b0 < s.o1 - 0.01);
   if (!g || g.kind === "still") return null;
   return [Math.max(g.s0, g.s0 + (p.b0 - g.o0)), g.s0 + (Math.min(p.b1, g.o1) - g.o0)];
-}
-
-function layout(pieces: { b0: number; b1: number; kind: string }[]): Piece[] {
-  let v = 0;
-  return pieces.filter((p) => p.b1 - p.b0 > 0.04).map((p) => { const q = { ...p, v0: v }; v += p.b1 - p.b0; return q; });
 }
 
 /** Split pieces at virtual time v (so edits can cut exactly there). */
@@ -71,11 +67,12 @@ export function useVirtualPlayer(clip: Clip | undefined, video: RefObject<HTMLVi
   const [loop, setLoop] = useState(true);
   const clock = useRef<VirtualClock>({ v: 0, dur: 0, base: 0 });
   const idx = useRef(0);
-  const saveTimer = useRef<number>();
+  const save = useDelayedSave(350, clip?.id);
+  const [history, setHistory] = useState<Piece[][]>([]);
   const edited = pieces.length !== identity.length || pieces.some((p, i) => Math.abs(p.b0 - identity[i].b0) > 0.02 || Math.abs(p.b1 - identity[i].b1) > 0.02);
   const dur = pieces.reduce((n, p) => n + (p.b1 - p.b0), 0);
 
-  useEffect(() => { setPieces(fromClip(clip)); idx.current = 0; }, [draftKey, fromClip]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPieces(fromClip(clip)); setHistory([]); idx.current = 0; }, [draftKey, fromClip]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Play the pieces back to back: when the draft reaches the end of a piece, jump to the next one.
   useEffect(() => {
@@ -117,16 +114,24 @@ export function useVirtualPlayer(clip: Clip | undefined, video: RefObject<HTMLVi
   }, [video, pieces, dur]);
 
   // Persist (debounced) as source ranges; nothing renders until approve.
-  const commit = useCallback((next: Piece[]) => {
+  const apply = useCallback((next: Piece[]) => {
     setPieces(next);
-    window.clearTimeout(saveTimer.current);
     if (!clip) return;
-    saveTimer.current = window.setTimeout(() => {
+    save.schedule(() => {
       const same = next.length === identity.length && next.every((p, i) => Math.abs(p.b0 - identity[i].b0) < 0.02 && Math.abs(p.b1 - identity[i].b1) < 0.02);
       const cut = same ? [] : next.map((p) => draftToSrc(p, segs)).filter(Boolean);
-      api.patch(`/clips/${clip.id}`, { cut, rerender: false }).catch(() => {});
-    }, 350);
-  }, [clip, identity, segs]);
+      return api.patch(`/clips/${clip.id}`, { cut, rerender: false });
+    });
+  }, [clip, identity, segs, save.schedule]);
+  const commit = useCallback((next: Piece[]) => {
+    setHistory((h) => [...h.slice(-49), pieces]);
+    apply(next);
+  }, [pieces, apply]);
+  const undo = useCallback(() => {
+    if (!history.length) return;
+    setHistory(history.slice(0, -1));
+    apply(history[history.length - 1]);
+  }, [history, apply]);
 
   const trim = useCallback((vIn: number, vOut: number) => {
     let ps = splitAt(splitAt(pieces, vIn), vOut);
@@ -138,6 +143,17 @@ export function useVirtualPlayer(clip: Clip | undefined, video: RefObject<HTMLVi
     const ps = splitAt(splitAt(pieces, a), b).filter((p) => !(p.v0 >= a - 0.01 && p.v0 + (p.b1 - p.b0) <= b + 0.01));
     if (ps.length) commit(layout(ps));
   }, [pieces, commit]);
+
+  /** Cut words i..j (positions in clip.words) out of the video. False if that would leave next to nothing. */
+  const cutWords = useCallback((i: number, j: number): boolean => {
+    const next = subtract(pieces, ...wordRange(clip?.words || [], i, j, clip?.overlay_spec?.duration || clip?.duration_s || 0));
+    if (next.reduce((n, p) => n + p.b1 - p.b0, 0) < 1) return false;
+    commit(next);
+    return true;
+  }, [clip, pieces, commit]);
+  const restoreWords = useCallback((i: number, j: number) => {
+    commit(restore(pieces, identity, ...wordRange(clip?.words || [], i, j, clip?.overlay_spec?.duration || clip?.duration_s || 0)));
+  }, [clip, pieces, identity, commit]);
 
   /** Copy a section to the very start as a teaser (like a cold open), keeping it in place too. */
   const teaser = useCallback((a: number, b: number) => {
@@ -165,5 +181,5 @@ export function useVirtualPlayer(clip: Clip | undefined, video: RefObject<HTMLVi
 
   const reset = useCallback(() => commit(identity), [identity, commit]);
 
-  return { pieces, dur, clock, seek, loop, setLoop, trim, cutOut, teaser, setOpening, reset, edited };
+  return { pieces, dur, clock, seek, loop, setLoop, trim, cutOut, teaser, setOpening, reset, edited, cutWords, restoreWords, undo, canUndo: history.length > 0, flush: save.flush };
 }

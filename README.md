@@ -4,9 +4,11 @@
 
 # AutoShorts
 
-**Turn long videos into viral Shorts and Reels, and make faceless videos, with AI that runs entirely on your own computer.**
+**The open-source OpusClip alternative. Turn long videos into Shorts and Reels, and make faceless videos, with AI that runs entirely on your own computer.**
 
-No subscriptions. No per-minute credits. No uploads to anyone's cloud.
+No subscriptions. No per-minute credits. No uploads to anyone's cloud. English, Hindi and Hinglish.
+
+**[⬇ Download for Mac](https://github.com/shubhxtech/AutoShorts/releases/latest)** &nbsp;·&nbsp; **[Run with Docker on Windows or Linux](#quick-start)**
 
 <p>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white" />
@@ -29,7 +31,7 @@ No subscriptions. No per-minute credits. No uploads to anyone's cloud.
 
 ## What it does
 
-Paste a link to a podcast or long video you have the rights to. AutoShorts finds the moments worth clipping, edits each one into a 9:16 short with the style top creators use, checks the result, and schedules it to your YouTube and Instagram accounts. Or give it a topic and it makes an original faceless video from scratch.
+Drop in a podcast or long video you have the rights to, or paste its link. AutoShorts finds the moments worth clipping, edits each one into a 9:16 short with the style top creators use, checks the result, and schedules it to your YouTube and Instagram accounts. Or give it a topic and it makes an original faceless video from scratch.
 
 <table>
 <tr>
@@ -38,9 +40,10 @@ Paste a link to a podcast or long video you have the rights to. AutoShorts finds
 **🎬 Clips from long videos**
 
 - Finds complete moments (a hook question *and* its full answer), not random 30-second slices
+- Ask for what you want: a topic, a length, how many clips, or only one part of the video
+- English, Hindi (Devanagari) and Hinglish speech and captions
 - Follows whoever is speaking, with split-screen for two-person shots
 - Animated captions, hook title on frame one, punch-ins on stressed words, jump cuts that remove dead air
-- English and Hindi (Devanagari), including Hinglish
 
 </td>
 <td width="50%">
@@ -59,11 +62,12 @@ Paste a link to a podcast or long video you have the rights to. AutoShorts finds
 
 **⚡ Edit without waiting**
 
+- Delete words in the transcript and that footage is cut from the video
 - An editing timeline: scrub, frame-step, change speed, and see captions, cuts and overlays on their own tracks
 - Drag-to-trim handles that snap to words
 - Captions, hook and titles update instantly in the preview
 - Changing the edit style takes seconds, not a full re-render
-- Text is burned in only when you approve
+- Download the MP4, plus SRT or VTT subtitles timed to your final cut
 
 </td>
 <td>
@@ -103,7 +107,15 @@ Paste a link to a podcast or long video you have the rights to. AutoShorts finds
 
 ## Quick start
 
-**Docker (Linux and Windows): one command**
+**Mac app (Apple silicon)**
+
+1. Install [Homebrew](https://brew.sh) if you don't have it. AutoShorts uses it to install Python and ffmpeg.
+2. Download `AutoShorts.dmg` from the [latest release](https://github.com/shubhxtech/AutoShorts/releases/latest) and drag AutoShorts to Applications.
+3. Open it. The app isn't signed with a paid Apple certificate, so macOS blocks the first launch: go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+The first launch installs the engine, which takes a few minutes.
+
+**Docker (Windows and Linux)**
 
 ```bash
 git clone https://github.com/shubhxtech/AutoShorts.git
@@ -111,9 +123,9 @@ cd AutoShorts
 docker compose up -d
 ```
 
-This starts AutoShorts and a local LLM (Ollama) side by side, and downloads the model in the background on the first run. Put video files in `imports/` to add them as `/imports/<file>`. With an NVIDIA GPU, uncomment the `deploy` block in `docker-compose.yml`.
+This starts AutoShorts and a local LLM (Ollama) side by side, and downloads the model in the background on the first run. Drag videos onto the dashboard, or put large ones in `imports/` and add them as `/imports/<file>`. With an NVIDIA GPU, uncomment the `deploy` block in `docker-compose.yml`.
 
-**macOS / Linux (native)**
+**macOS / Linux (from source)**
 
 ```bash
 git clone https://github.com/shubhxtech/AutoShorts.git
@@ -123,14 +135,14 @@ make setup && make up
 
 On Linux, also install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`, plus the libraries text rendering needs: `sudo apt install ffmpeg libegl1 libgl1 libfontconfig1`.
 
-**Windows** (PowerShell, in the repository folder)
+**Windows without Docker** (PowerShell, in the repository folder)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 scripts\start_windows.bat
 ```
 
-Then open **http://localhost:3000**. Models download automatically the first time they're needed. No footage handy? Run `make demo`.
+Then open **http://localhost:3000**. Models download automatically the first time they're needed. The **Today** page lists anything still missing and how to fix it; `autoshorts doctor` prints the same in a terminal. No footage handy? Run `make demo`.
 
 ### Use it from Claude, Cursor or any MCP client
 
@@ -146,9 +158,9 @@ AutoShorts ships an [MCP](https://modelcontextprotocol.io) server, so an AI assi
 
 If you installed natively, use the full path to the command, for example `/path/to/AutoShorts/backend/.venv/bin/autoshorts` (on Windows, `backend\.venv\Scripts\autoshorts.exe`). With Docker, use `"command": "docker", "args": ["compose", "exec", "-T", "autoshorts", "autoshorts", "mcp"]` from the repository folder.
 
-Then ask things like *"Make 3 Hindi faceless videos about UPI fraud"* or *"Clip my latest podcast episode and show me the best five"*. The assistant can check status, list clips, edit hooks and titles, and approve or reject. The rights check and the review step apply exactly as in the dashboard, and nothing is posted until a clip is approved.
+Then ask things like *"Make 3 Hindi faceless videos about UPI fraud"* or *"Find five clips about pricing in this podcast episode"*. The assistant can check status, list clips, edit hooks and titles, and approve or reject. The rights check and the review step apply exactly as in the dashboard, and nothing is posted until a clip is approved.
 
-Tools: `status`, `make_clips`, `make_faceless_video`, `faceless_formats`, `list_clips`, `edit_clip`, `approve_clips`, `reject_clips`, `list_accounts`, `scheduled_posts`.
+Tools: `status`, `make_clips`, `find_more_clips`, `make_faceless_video`, `faceless_formats`, `list_clips`, `edit_clip`, `approve_clips`, `reject_clips`, `list_accounts`, `scheduled_posts`.
 
 ### Requirements
 
@@ -194,7 +206,11 @@ The dashboard listens on `127.0.0.1` only (in Docker, the port is published to `
 - [x] Clips with speaker tracking, captions and live editing
 - [x] Faceless studio with 7 formats and a storyboard editor
 - [x] Windows and Linux support
-- [ ] One-click installers for Windows and macOS
+- [x] Mac app download
+- [x] Clips by topic, length and time range
+- [x] Edit by deleting words, SRT and VTT export
+- [ ] Windows installer
+- [ ] Square and landscape clips
 - [ ] TikTok publishing
 - [x] Docker image (`docker compose up`)
 - [x] MCP server for Claude, Cursor and other AI assistants

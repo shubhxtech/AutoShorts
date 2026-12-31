@@ -335,7 +335,7 @@ def speakable(text: str) -> str:
     t = re.sub(r"(\d)\s*[–—-]\s*(\d)", r"\1 to \2", t)
     t = t.replace("→", " to ").replace("&", " and ").replace("%", " percent").replace("—", ", ").replace("–", ", ")
     t = re.sub(r"\.{3,}|…", "... ", t)
-    t = re.sub(r"[^\w\s.,!?'\-:;$]", " ", t)
+    t = re.sub(r"[^\w\u0900-\u097f\s.,!?'\-:;$]", " ", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -545,7 +545,7 @@ def voiceover(script: Script, voice: str, work: Path, ctx: JobContext, lo: float
                 tts(text, wav, voice)
             except Exception as exc:
                 log.warning("voice failed on scene %d (%s); retrying with plain text", k, exc)
-                tts(re.sub(r"[^\w .,!?']", " ", text), wav, voice)
+                tts(re.sub(r"[^\w\u0900-\u097f .,!?']", " ", text), wav, voice)
             cache[str(k)] = key
             cache_path.write_text(json.dumps(cache, indent=1))
         clips.append(read_audio(wav))

@@ -7,13 +7,9 @@ import {
   VolumeX, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Clip } from "../api";
-import type { Piece, VirtualPlayer } from "../hooksVirtual";
+import type { VirtualPlayer } from "../hooksVirtual";
+import { toVirtual, virtualWords } from "../virtualCut";
 import { STYLES, captionChunks, type OverlayEdits } from "./OverlayPreview";
-
-/** Every virtual time at which draft time `b` plays (a teaser can show the same footage twice). */
-function toVirtual(b: number, pieces: Piece[]): number[] {
-  return pieces.filter((p) => b >= p.b0 - 0.005 && b < p.b1).map((p) => p.v0 + (b - p.b0));
-}
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -111,6 +107,7 @@ export function EditorTimeline({ clip, video, vp, edits, onTrim, busy, extra }: 
       else if (e.key === "End") { e.preventDefault(); seek(duration); }
       else if (e.key === "l" || e.key === "L") vp.setLoop(!vp.loop);
       else if ((e.key === "Delete" || e.key === "Backspace") && sel) { e.preventDefault(); vp.cutOut(sel[0], sel[1]); }
+      else if ((e.metaKey || e.ctrlKey) && e.key === "z" && vp.canUndo) { e.preventDefault(); vp.undo(); }
       else if (e.key === "Escape") setSel(null);
     };
     window.addEventListener("keydown", h);
@@ -125,11 +122,7 @@ export function EditorTimeline({ clip, video, vp, edits, onTrim, busy, extra }: 
   };
 
   // Trim handles snap to the nearest word edge (start of a word for the in point, end for the out point).
-  const vWords = useMemo(() => {
-    const out: [number, string, number, number, number][] = [];
-    for (const w of clip.words || []) for (const v of toVirtual(w[2], vp.pieces)) out.push([w[0], w[1], v, v + (w[3] - w[2]), w[4]]);
-    return out.sort((a, b) => a[2] - b[2]);
-  }, [clip.words, vp.pieces]);
+  const vWords = useMemo(() => virtualWords(clip.words || [], vp.pieces).words, [clip.words, vp.pieces]);
   function snap(x: number, edge: "start" | "end") {
     let best = x, bd = 0.6;
     for (const w of vWords) {

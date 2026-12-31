@@ -8,18 +8,19 @@ import secrets
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
 from .. import config, rights, settings
 from ..db import get_session, save
 from ..jobs.queue import cancel as cancel_job
-from ..jobs.queue import enqueue
+from ..jobs.queue import enqueue, run_now
 from ..media import probe
+from ..mining.request import ClipRequest
 from ..models import (
     RIGHTS_TYPES,
     SOURCE_KINDS,
@@ -36,6 +37,7 @@ from ..models import (
     Video,
     utcnow,
 )
+from . import uploads
 from .summary import today_summary
 
 router = APIRouter(prefix="/api")
@@ -112,6 +114,9 @@ def get_settings():
                      "fonts": str(config.paths().fonts)}
     out["_oauth_redirects"] = {"youtube": f"{config.base_url()}/api/oauth/youtube/callback",
                                "instagram": f"{settings.get('public_base_url') or config.base_url()}/api/oauth/instagram/callback"}
+    from .. import llm
+
+    out["_llm"] = {"backend": llm.backend(), **llm.status()}
     return out
 
 
@@ -270,7 +275,8 @@ def check_source_now(sid: int):
 # ---------------------------------------------------------------- paste a link
 
 class QuickIn(BaseModel):
-    url: str
+    url: str = ""                    # a link or a file path…
+    upload_id: str = ""              # …or a file sent to POST /uploads
     rights_type: str = "own"
     attest: bool = False
     proof_url: str = ""
@@ -286,6 +292,7 @@ class QuickIn(BaseModel):
     auto_publish_top: int = 3
     cta_keyword: str = ""
     preset: str = ""
+    request: ClipRequest = ClipRequest()     # what the clips should be about, how long, how many, from which part
 
 
 def _quick_meta(url: str) -> dict:
@@ -319,33 +326,55 @@ def _check_local_media(path: Path) -> None:
         pass
 
 
+def _as_link(text: str) -> str:
+    """Accept links without https://, and say so plainly when a file path is wrong instead of failing later."""
+    if re.match(r"https?://", text, re.I):
+        return text
+    if text[0] in "/~.\\" or re.match(r"[a-z]:[\\/]", text, re.I):
+        raise HTTPException(400, f"There's no file at {text}")
+    if re.match(r"[\w-]+(\.[\w-]+)+(:\d+)?([/?]|$)", text) and Path(text).suffix.lower() not in MEDIA_EXTS:
+        return "https://" + text
+    raise HTTPException(400, "That isn't a video link or the full path of a file")
+
+
 @router.post("/quick")
 def quick_add(body: QuickIn, s: Session = Depends(get_session)):
     """Paste a video link: register its rights, then find, edit (and optionally post) the best clips."""
     url = body.url.strip()
-    if not url:
-        raise HTTPException(400, "Paste a video link")
+    if not url and not body.upload_id:
+        raise HTTPException(400, "Paste a video link or add a file")
     if not body.attest:
         raise HTTPException(400, "Confirm that you own this video or have permission to clip it")
     if body.rights_type not in RIGHTS_TYPES:
         raise HTTPException(400, "Unknown rights type")
-    local = Path(url).expanduser()
-    is_file = local.exists()
-    if is_file:
-        _check_local_media(local)
+    upload = uploads.find(body.upload_id) if body.upload_id else None
+    local = upload or Path(url).expanduser()
+    is_file = upload is not None or local.exists()
+    if upload is None:
+        if is_file:
+            _check_local_media(local)
+        else:
+            url = _as_link(url)
     existing = s.exec(select(Video).where(Video.url == (str(local) if is_file else url),
                                           col(Video.status).notin_(("deleted", "canceled", "failed")))).first()
     if existing:
+        started = True
         if existing.status in ("discovered", "skipped"):
-            existing.status = "queued"
+            existing.status, existing.error, existing.request = "queued", "", body.request.saved()
             save(existing, s)
             enqueue("process_video", {"video_id": existing.id}, priority=10, dedupe_key=f"process:{existing.id}")
+        elif existing.status == "ready" and body.request.saved():
+            find_more(existing.id, body.request, s)       # already have it: look for what you asked for this time
+        else:
+            started = False
+        s.refresh(existing)
         return {"source": _source_out(s.get(Source, existing.source_id), s), "video": _video_out(existing, s),
-                "duplicate": True}
+                "duplicate": True, "started": started}
     meta = {} if is_file else _quick_meta(url)
     proof_notes = body.proof_notes or f"Rights confirmed by the account owner in the dashboard on {utcnow():%Y-%m-%d}"
     kind = "direct_url" if is_file else ("youtube_video" if ("youtube.com" in url or "youtu.be" in url) else "direct_url")
-    name = meta.get("channel") or meta.get("title") or local.stem or url
+    title = uploads.title(upload) if upload else meta.get("title") or local.stem
+    name = meta.get("channel") or title or url
     src = save(Source(name=name[:120], kind=kind, url=str(local) if is_file else url, rights_type=body.rights_type,
                       proof_kind="campaign_link" if body.rights_type == "clipping_campaign" else "other",
                       proof_url=body.proof_url, proof_notes=proof_notes, allowed_platforms=body.platforms,
@@ -354,20 +383,28 @@ def quick_add(body: QuickIn, s: Session = Depends(get_session)):
                       auto_ingest=False, auto_publish=body.auto_publish, auto_publish_top=body.auto_publish_top,
                       cta_keyword=body.cta_keyword.strip(),
                       target_accounts=body.accounts), s)
-    video = save(Video(source_id=src.id, external_id=meta.get("id") or (f"file:{local}" if is_file else url),
-                       url=str(local) if is_file else url, title=meta.get("title") or local.stem,
+    if upload:
+        # The upload becomes the library's own copy, so deleting the video later frees its space.
+        local = config.paths().library / str(src.id) / f"upload_{body.upload_id}{upload.suffix}"
+        local.parent.mkdir(parents=True, exist_ok=True)
+        upload.replace(local)
+        src.url = str(local)
+        src = save(src, s)
+    video = save(Video(source_id=src.id,
+                       external_id=local.stem if upload else meta.get("id") or (f"file:{local}" if is_file else url),
+                       url=str(local) if is_file else url, title=title,
                        channel=meta.get("channel", ""), thumbnail=meta.get("thumbnail", ""),
                        duration_s=float(meta.get("duration") or 0), view_count=int(meta.get("views") or 0),
-                       status="queued"), s)
+                       request=body.request.saved(), status="queued"), s)
     enqueue("process_video", {"video_id": video.id}, priority=10, dedupe_key=f"process:{video.id}")
-    return {"source": _source_out(src, s), "video": _video_out(video, s)}
+    return {"source": _source_out(src, s), "video": _video_out(video, s), "duplicate": False, "started": True}
 
 
 # ---------------------------------------------------------------- videos / episodes
 
 def _video_out(v: Video, s: Session, detail: bool = False) -> dict:
     d = dump(v, exclude={"description"} if not detail else set())
-    if v.status in ("queued", "rendering"):
+    if v.status in ("queued", "rendering") and not v.error:
         mine = _video_jobs(s, v.id)
         if mine and all(j.status == "queued" for j in mine):
             ahead = len(s.exec(select(Job).where(Job.lane == "heavy", col(Job.status).in_(("queued", "running")),
@@ -449,9 +486,10 @@ def process_video(vid: int, s: Session = Depends(get_session)):
     chk = rights.check_source(s.get(Source, v.source_id))
     if not chk.ok:
         raise HTTPException(400, "Rights check failed: " + "; ".join(chk.problems))
-    v.status, v.error = "queued", ""
+    v.status, v.error, v.progress, v.stage_message = "queued", "", 0, ""
     save(v, s)
-    enqueue("process_video", {"video_id": vid}, priority=5, dedupe_key=f"process:{vid}")
+    if not run_now(f"process:{vid}"):
+        enqueue("process_video", {"video_id": vid}, priority=5, dedupe_key=f"process:{vid}")
     return {"ok": True}
 
 
@@ -460,7 +498,7 @@ def skip_video(vid: int, s: Session = Depends(get_session)):
     v = s.get(Video, vid)
     if not v:
         raise HTTPException(404)
-    v.status = "skipped"
+    v.status, v.error = "skipped", ""          # no error: you chose this, so Today has nothing to report
     save(v, s)
     return {"ok": True}
 
@@ -493,10 +531,29 @@ def cancel_video(vid: int, s: Session = Depends(get_session)):
     return {"ok": True, "jobs_canceled": n}
 
 
+@router.post("/videos/{vid}/find")
+def find_more(vid: int, body: ClipRequest, s: Session = Depends(get_session)):
+    """Find more clips in a video you've already processed. Reuses the transcript and keeps every existing clip."""
+    v = s.get(Video, vid)
+    if not v:
+        raise HTTPException(404)
+    if v.status in ("queued", "downloading", "transcribing", "analyzing", "mining", "rendering"):
+        raise HTTPException(409, "This video is still being processed. Try again when it's done.")
+    if v.external_id.startswith("faceless:"):
+        raise HTTPException(400, "Faceless videos are made from a script, so there's nothing more to find in them")
+    rights.require(s.get(Source, v.source_id))
+    v.status, v.error, v.progress, v.request = "queued", "", 0, body.saved()
+    v.stage_message = "looking for more clips"
+    save(v, s)
+    enqueue("process_video", {"video_id": vid}, priority=9, dedupe_key=f"process:{vid}")
+    return {"ok": True}
+
+
 class RemineIn(BaseModel):
     retranscribe: bool = False
     language: str | None = None          # auto | en | hi
     caption_script: str | None = None    # native (Devanagari) | latin (Hinglish)
+    request: ClipRequest | None = None   # None keeps what was asked for before
 
 
 @router.post("/videos/{vid}/remine")
@@ -534,6 +591,8 @@ def remine_video(vid: int, body: RemineIn | None = None, s: Session = Depends(ge
     s.commit()
     v = s.get(Video, vid)
     v.status, v.error, v.stage_message = "queued", "", "finding clips again"
+    if body.request is not None:
+        v.request = body.request.saved()
     save(v, s)
     enqueue("process_video", {"video_id": vid}, priority=9, dedupe_key=f"process:{vid}")
     return {"ok": True}
@@ -760,16 +819,44 @@ def reject(body: Decision, s: Session = Depends(get_session)):
 
 @router.post("/clips/{cid}/export")
 def export_clip(cid: int, s: Session = Depends(get_session)):
-    """Make (or refresh) the final MP4 with the current text edits."""
+    """Make (or refresh) the final MP4 with the current text and cuts. Then poll GET until it's ready."""
+    state = export_state(cid, s)
+    if not state["ready"]:
+        if not run_now(f"burn:{cid}"):
+            enqueue("burn_clip", {"clip_id": cid}, priority=10, dedupe_key=f"burn:{cid}")
+        return {"ready": False, "active": True, "progress": 0, "error": ""}
+    return state
+
+
+@router.get("/clips/{cid}/export")
+def export_state(cid: int, s: Session = Depends(get_session)):
     from ..pipeline import needs_burn
 
     c = s.get(Clip, cid)
     if not c:
         raise HTTPException(404)
-    if needs_burn(c):
-        enqueue("burn_clip", {"clip_id": cid}, priority=10, dedupe_key=f"burn:{cid}")
-        return {"ready": False}
-    return {"ready": True, "url": media_url(c.file_path)}
+    if not needs_burn(c):
+        if not c.file_path or not Path(c.file_path).exists():
+            raise HTTPException(400, "This clip's video is no longer on this computer")
+        return {"ready": True, "url": media_url(c.file_path)}
+    j = s.exec(select(Job).where(Job.dedupe_key == f"burn:{cid}").order_by(col(Job.id).desc())).first()
+    active = bool(j) and j.status in ("queued", "running")
+    return {"ready": False, "active": active, "progress": j.progress if active else 0,
+            "error": (j.error.splitlines() or [""])[0][:300] if j and j.status in ("queued", "failed") else ""}
+
+
+@router.get("/clips/{cid}/subtitles.{kind}")
+def subtitles(cid: int, kind: Literal["srt", "vtt"], s: Session = Depends(get_session)):
+    from ..render import subtitles as S
+
+    c = s.get(Clip, cid)
+    if not c:
+        raise HTTPException(404)
+    items = S.cues(S.final_words(c, s.get(Video, c.video_id)))
+    if not items:
+        raise HTTPException(404, "This clip has no speech to write subtitles from")
+    return Response(S.srt(items) if kind == "srt" else S.vtt(items), headers={"Cache-Control": "no-store"},
+                    media_type="application/x-subrip; charset=utf-8" if kind == "srt" else "text/vtt; charset=utf-8")
 
 
 @router.get("/system/memory")

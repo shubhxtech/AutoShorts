@@ -303,7 +303,7 @@ def test_llm_server_backend(monkeypatch):
 
     vals = {"llm_backend": "server", "llm_enabled": True, "llm_server_url": "http://x/v1", "llm_server_model": "m"}
     monkeypatch.setattr(settings, "get", lambda k, d=None: vals.get(k, d))
-    monkeypatch.setattr(llm, "_server_up", lambda: True)
+    monkeypatch.setattr(llm, "_server_models", lambda: [{"id": "m"}])
     seen = {}
 
     def fake(system, user, max_tokens, temperature, json_mode):

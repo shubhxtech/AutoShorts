@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from .db import session
@@ -109,17 +110,24 @@ ENV_KEYS = {
 }
 
 
-def get(key: str, default: Any = None) -> Any:
-    with session() as s:
-        row = s.get(Setting, key)
-    if row is not None and row.value not in (None, ""):
-        return row.value
+_UNSET = object()
+
+
+def _resolve(key: str, stored: Any, fallback: Any) -> Any:
+    """The one order of precedence: a value you saved, then the environment variable, then the default."""
+    if stored is not _UNSET and stored not in (None, ""):
+        return stored
     env = ENV_KEYS.get(key)
     if env and os.environ.get(env):
         return os.environ[env]
-    if row is not None:
-        return row.value
-    return DEFAULTS.get(key, default) if default is None else default
+    return fallback if stored is _UNSET else stored
+
+
+def get(key: str, default: Any = None) -> Any:
+    with session() as s:
+        row = s.get(Setting, key)
+    return _resolve(key, _UNSET if row is None else row.value,
+                    DEFAULTS.get(key, default) if default is None else default)
 
 
 def set(key: str, value: Any) -> None:
@@ -135,15 +143,33 @@ def set(key: str, value: Any) -> None:
 
 
 def all_settings() -> dict[str, Any]:
-    out = dict(DEFAULTS)
     with session() as s:
-        for row in s.exec(select(Setting)).all():
-            if row.key in DEFAULTS:
-                out[row.key] = row.value
-    for k, env in ENV_KEYS.items():
-        if out.get(k) in (None, "") and os.environ.get(env):
-            out[k] = os.environ[env]
-    return out
+        stored = {row.key: row.value for row in s.exec(select(Setting)).all()}
+    return {k: _resolve(k, stored.get(k, _UNSET), v) for k, v in DEFAULTS.items()}
+
+
+def repair_shadowed_env() -> list[str]:
+    """Undo a bug in versions before 0.4: saving any setting also stored every built-in default, so in Docker
+    `http://localhost:11434` replaced the Ollama container's address and the LLM stopped being reachable.
+
+    Runs once per install, so choosing a default value on purpose later still sticks."""
+    marker = "repaired_shadowed_env"
+    if get(marker) or not any(os.environ.get(e) for e in ENV_KEYS.values()):
+        return []
+    fixed = []
+    with session() as s:
+        for key, env in ENV_KEYS.items():
+            row = s.get(Setting, key)
+            if row is not None and DEFAULTS[key] and row.value == DEFAULTS[key] \
+                    and os.environ.get(env) not in (None, "", row.value):
+                s.delete(row)
+                fixed.append(key)
+        s.commit()
+    try:
+        set(marker, True)
+    except IntegrityError:
+        pass                         # the API and the worker started together; the other one got there first
+    return fixed
 
 
 def _mask(v: Any) -> str:
@@ -165,10 +191,15 @@ def public_settings() -> dict[str, Any]:
 
 
 def update(values: dict[str, Any]) -> None:
+    current = all_settings()
     for k, v in values.items():
         if k not in DEFAULTS:
             continue
         # The dashboard sends masked secrets back unchanged; ignore those.
         if k in SECRET_KEYS and isinstance(v, str) and v.startswith("••••"):
+            continue
+        # Don't store what is already in effect: a default (or an environment variable) saved as if you had
+        # chosen it would stop later defaults and variables from applying.
+        if v == current[k]:
             continue
         set(k, v)

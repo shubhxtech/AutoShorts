@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCircle2, ChevronDown, ChevronUp, Loader2, RefreshCw, Scissors, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Loader2, RefreshCw, Scissors, X, XCircle } from "lucide-react";
 import { api, fmt, type Account, type Clip } from "../api";
 import { Platform, RightsBadge, Score, StatusPill, Toggle, useToast } from "./ui";
+import { TranscriptEditor } from "./TranscriptEditor";
 import { VoicePicker } from "./VoicePicker";
 import type { OverlayEdits } from "./OverlayPreview";
 import type { VirtualPlayer } from "../hooksVirtual";
 
-const CAPTION_STYLES = ["clean", "bold", "karaoke", "pop", "boxed", "minimal"];
+const CAPTION_STYLES = ["clean", "bold", "karaoke", "pop", "boxed", "minimal", "chip"];
 const PRESETS = [
   { id: "clean", label: "Clean (default)" },
+  { id: "explainer", label: "Explainer (graphics on top)" },
   { id: "hype", label: "Hype" },
   { id: "minimal", label: "Minimal" },
 ];
@@ -34,12 +36,11 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
   const [targets, setTargets] = useState<number[]>(clip.target_accounts?.length ? clip.target_accounts : []);
   const [when, setWhen] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showWords, setShowWords] = useState(false);
   const [ytTitle, setYtTitle] = useState(clip.meta?.youtube_title || "");
   const [igCaption, setIgCaption] = useState(clip.meta?.instagram_caption || "");
   const [voice, setVoice] = useState(clip.voice || "design:documentary");
   const [hearing, setHearing] = useState(false);
-  const [tab, setTab] = useState<"text" | "edit" | "post" | "checks">("text");
+  const [tab, setTab] = useState<"text" | "words" | "edit" | "post" | "checks">("text");
   const [titles, setTitles] = useState<string[]>(clip.meta?.title_options || []);
   const [titling, setTitling] = useState(false);
 
@@ -129,10 +130,18 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         )}
       </div>
 
+      {clip.meta?.no_llm && (
+        <p className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 px-3 py-2.5 text-xs">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
+          <span>Picked without the language model, so the choice and the hook are only a rough guess. Fix the model under <Link className="underline" to="/settings">Settings</Link>, then use “Find clips again” on the video.</span>
+        </p>
+      )}
+
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-xl bg-raised px-3 py-2.5">
           <div className="text-[11px] uppercase tracking-wide text-mute">Predicted</div>
           <div className="mt-0.5 text-xl font-semibold">{clip.predicted_score.toFixed(1)}<span className="text-sm text-mute">/10</span></div>
+          {clip.meta?.asked_for && <div className="truncate text-xs text-dim" title={clip.meta.asked_for}>You asked for: {clip.meta.asked_for}</div>}
           {clip.predicted_views ? <div className="text-xs text-dim">≈ {fmt.n(clip.predicted_views)} views in 72h</div> : null}
         </div>
         <div className="rounded-xl bg-raised px-3 py-2.5">
@@ -140,10 +149,11 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           <div className="mt-0.5 text-sm">{fmt.label(stats.preset || clip.edit_preset || "clean")} · {clip.caption_style}</div>
           <div className="text-xs text-dim">{stats.framings ?? 0} reframes · {stats.zooms ?? 0} punch-ins · {(stats.cards || []).length} cards</div>
         </div>
+        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">Why this clip:</span> {clip.moment.reason}</p>}
       </div>
 
       <div className="sticky -top-5 z-10 -mx-5 flex gap-1 border-b border-line bg-surface px-5 pt-1">
-        {([["text", "Text"], ["edit", "Edit"], ["post", "Post"], ["checks", "Checks"]] as const).map(([k, l]) => (
+        {([["text", "Text"], ["words", "Transcript"], ["edit", "Edit"], ["post", "Post"], ["checks", "Checks"]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`relative -mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? "border-brand text-ink" : "border-transparent text-dim hover:text-ink"}`}>
             {l}{k === "checks" && failed.length > 0 && <span className="absolute right-1 top-1.5 h-1.5 w-1.5 rounded-full bg-bad" />}
@@ -263,44 +273,37 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
 
       <p className="flex items-start gap-1.5 rounded-xl border border-line px-3 py-2 text-xs text-dim">
         <Scissors size={13} className="mt-0.5 shrink-0" />
-        <span>Trim, cut out a section or move one to the start on the <b className="text-ink">timeline</b> below: it plays instantly and is rendered once when you approve. Shift-drag (or double-click a caption) to select.</span>
+        <span>Trim, cut out a section or move one to the start on the <b className="text-ink">timeline</b> below, or delete words in the <button type="button" className="text-ink underline" onClick={() => setTab("words")}>Transcript</button>: it plays instantly and is rendered once when you approve. Shift-drag (or double-click a caption) to select.</span>
       </p>
       {clip.faceless && <Link to={`/faceless/${clip.video_id}`} className="btn-outline w-full">Open the storyboard (edit scenes, redraw pictures)</Link>}
       </>}
 
-      {tab === "text" && <div>
-        <button className="label flex items-center gap-1 hover:text-ink" onClick={() => setShowWords(!showWords)}>
-          Captions text {showWords ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        </button>
-        {showWords && (
-          <div className="rounded-xl border border-line p-3">
-            <p className="text-sm leading-7">
-              {words.map(([idx, text]) => {
-                const key = String(idx);
-                const shown = edits[key] ?? text;
-                return editing === idx ? (
-                  <input key={idx} autoFocus className="input !inline-block !w-28 !px-1.5 !py-0.5" defaultValue={shown}
-                    onBlur={(e) => {
-                      const next = { ...edits, [key]: e.target.value };
-                      setEdits(next); setEditing(null);
-                      if (live?.live) live.update({ caption_edits: next });
-                    }}
-                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-                ) : (
-                  <button key={idx} onClick={() => setEditing(idx)}
-                    className={`mr-1 rounded px-0.5 hover:bg-hover ${edits[key] !== undefined ? "text-brand underline" : ""}`}>{shown}</button>
-                );
-              })}
-            </p>
-            <div className="mt-2 flex justify-end">
-              {live?.live ? <span className="text-[11px] text-mute">Edits show instantly in the preview.</span> : (
-                <button className="btn-outline !py-1 text-xs" disabled={busy || rendering} onClick={() => patch({ caption_edits: edits })}>
-                  <RefreshCw size={12} /> Re-render captions
-                </button>)}
-            </div>
+      {tab === "words" && (live?.live && vp ? (
+        <TranscriptEditor clip={clip} vp={vp} edits={edits} disabled={rendering}
+          onEdit={(next) => { setEdits(next); live.update({ caption_edits: next }); }} />
+      ) : (
+        <div className="rounded-xl border border-line p-3">
+          <p className="text-sm leading-7">
+            {words.map(([idx, text], i) => {
+              const key = String(idx);
+              const shown = edits[key] ?? text;
+              return editing === i ? (
+                <input key={i} autoFocus className="input !inline-block !w-28 !px-1.5 !py-0.5" defaultValue={shown}
+                  onBlur={(e) => { setEdits({ ...edits, [key]: e.target.value }); setEditing(null); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+              ) : (
+                <button key={i} onClick={() => setEditing(i)}
+                  className={`mr-1 rounded px-0.5 hover:bg-hover ${edits[key] !== undefined ? "text-brand underline" : ""}`}>{shown}</button>
+              );
+            })}
+          </p>
+          <div className="mt-2 flex justify-end">
+            <button className="btn-outline !py-1 text-xs" disabled={busy || rendering} onClick={() => patch({ caption_edits: edits })}>
+              <RefreshCw size={12} /> Re-render captions
+            </button>
           </div>
-        )}
-      </div>}
+        </div>
+      ))}
 
       {tab === "post" && <>
       <div className="grid gap-3">
@@ -346,7 +349,6 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
       </>}
 
       {tab === "checks" && <>
-      {clip.moment?.reason && <p className="rounded-xl border border-line px-3 py-2.5 text-sm text-dim">“{clip.moment.reason}”</p>}
       <div>
         <span className="label">Quality checks</span>
         <ul className="space-y-1.5 text-sm">

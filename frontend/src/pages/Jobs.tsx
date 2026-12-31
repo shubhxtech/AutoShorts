@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { CheckCircle2, RotateCcw, Workflow, X, XCircle } from "lucide-react";
-import { api, fmt, type Job } from "../api";
+import { api, fmt, type Health, type Job } from "../api";
 import { useApi } from "../hooks";
 import { Card, Empty, Page, StatusPill, useToast } from "../components/ui";
-
-type Health = { ok: boolean; checks: { name: string; ok: boolean; detail: string; level: string }[]; disk: Record<string, number> };
 
 export default function Jobs() {
   const toast = useToast();
@@ -46,7 +44,7 @@ export default function Jobs() {
             {(health?.checks || []).map((c) => (
               <li key={c.name} className="flex items-start gap-2">
                 {c.ok ? <CheckCircle2 size={15} className="mt-0.5 text-good" /> : <XCircle size={15} className={`mt-0.5 ${c.level === "error" ? "text-bad" : "text-warn"}`} />}
-                <div><div className="font-medium">{fmt.label(c.name)}</div><div className="text-xs text-dim">{c.detail}</div></div>
+                <div><div className="font-medium">{fmt.label(c.name)}</div><div className="text-xs text-dim">{c.detail}{c.fix && <>. {c.fix}</>}</div>{c.command && <code className="mt-0.5 block select-all text-xs">{c.command}</code>}</div>
               </li>
             ))}
           </ul>

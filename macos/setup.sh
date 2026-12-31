@@ -37,6 +37,13 @@ fi
 "$RUNTIME/venv/bin/python" -m pip install --upgrade pip >/dev/null
 echo "→ Installing AutoShorts (this downloads the AI libraries once)"
 rm -rf "$RUNTIME/src" && cp -R "$SRC" "$RUNTIME/src"
-"$RUNTIME/venv/bin/pip" install --progress-bar off "$RUNTIME/src[faceless]" 2>&1 | grep -vE "^\s*(Requirement already|Using cached)" || true
+set +e
+"$RUNTIME/venv/bin/pip" install --progress-bar off "$RUNTIME/src[faceless,mcp]" 2>&1 | grep -vE "^\s*(Requirement already|Using cached)"
+status=${PIPESTATUS[0]}                 # pip's own result: grep's says nothing about whether the install worked
+set -e
+if [ "$status" -ne 0 ]; then
+  echo "✗ Installing the AI libraries failed (details above). Check your internet connection and disk space, then open AutoShorts again."
+  exit "$status"
+fi
 cp "$SRC/VERSION" "$RUNTIME/VERSION"
 echo "✓ Engine installed"

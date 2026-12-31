@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Download, Save, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Save, Upload } from "lucide-react";
 import { api } from "../api";
 import { useApi } from "../hooks";
 import { Card, Field, Page, Toggle, useToast } from "../components/ui";
@@ -9,28 +9,31 @@ type Models = { llm: { id: string; size_gb: number; note: string; downloaded: bo
 
 export default function Settings() {
   const toast = useToast();
-  const { data } = useApi<S>("/settings");
+  const { data, reload } = useApi<S>("/settings");
   const { data: models } = useApi<Models>("/models");
   const [s, setS] = useState<S>({});
-  const [dirty, setDirty] = useState(false);
+  // Only what you changed is sent. Sending the whole page would store every default as if you had chosen it.
+  const [changed, setChanged] = useState<S>({});
+  const dirty = Object.keys(changed).length > 0;
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  useEffect(() => { if (data) setS(data); }, [data]);
-  const set = (k: string, v: unknown) => { setS((x) => ({ ...x, [k]: v })); setDirty(true); };
+  useEffect(() => { if (data) setS({ ...data, ...changed }); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k: string, v: unknown) => { setS((x) => ({ ...x, [k]: v })); setChanged((x) => ({ ...x, [k]: v })); };
   // Auto-save a moment after the last change.
   useEffect(() => {
     if (!dirty) return;
     const t = window.setTimeout(() => { save(true); }, 900);
     return () => window.clearTimeout(t);
-  }, [s, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [changed]); // eslint-disable-line react-hooks/exhaustive-deps
   const num = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => set(k, Number(e.target.value));
   const str = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => set(k, e.target.value);
 
   async function save(quiet = false) {
+    const sent = changed;
     try {
-      const { _paths, _oauth_redirects, youtube_client_secrets, ...body } = s;
-      void _paths; void _oauth_redirects; void youtube_client_secrets;
-      await api.put<S>("/settings", body);
-      setDirty(false);
+      if (Object.keys(sent).length) await api.put<S>("/settings", sent);
+      // Anything edited again while saving stays queued for the next save.
+      setChanged((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => !(k in sent) || v !== sent[k])));
+      if (Object.keys(sent).some((k) => k.startsWith("llm_"))) reload();
       setSavedAt(Date.now());
       if (!quiet) toast("ok", "Settings saved");
     } catch (e) { toast("err", (e as Error).message); }
@@ -42,6 +45,7 @@ export default function Settings() {
     catch (e) { toast("err", (e as Error).message); }
   }
 
+  const llm = data?._llm as { backend: string; ok: boolean; detail: string; fix: string; command: string } | undefined;
   if (!data) return <Page title="Settings"><div className="text-dim">Loading…</div></Page>;
   return (
     <Page title="Settings" subtitle={`Everything runs on this computer. Data lives in ${data._paths?.home}`}
@@ -62,7 +66,13 @@ export default function Settings() {
               <select className="input" value={s.llm_backend || "auto"} onChange={str("llm_backend")}>
                 <option value="auto">Auto</option><option value="mlx">Built in (Apple Silicon)</option><option value="server">Local server (Ollama, LM Studio, llama.cpp)</option>
               </select></Field>
-            {(s.llm_backend === "server") && (
+            {llm && !llm.ok && (
+              <div className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 px-3 py-2.5 text-xs">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
+                <span>Not working right now: {llm.detail}. {llm.fix}{llm.command && <code className="mt-1 block select-all">{llm.command}</code>}</span>
+              </div>
+            )}
+            {(s.llm_backend === "server" || (s.llm_backend !== "mlx" && llm?.backend === "server")) && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Server address"><input className="input" value={s.llm_server_url || ""} onChange={str("llm_server_url")} /></Field>
                 <Field label="Model name" hint="e.g. qwen3:8b in Ollama"><input className="input" value={s.llm_server_model || ""} onChange={str("llm_server_model")} /></Field>

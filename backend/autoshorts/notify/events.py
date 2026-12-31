@@ -11,7 +11,7 @@ from ..models import Event
 log = logs.get("events")
 
 # Kinds forwarded to Telegram.
-TELEGRAM_KINDS = {"clips_ready", "viral", "post_failed", "token_expiring", "replies_waiting", "weekly_report",
+TELEGRAM_KINDS = {"clips_ready", "video_failed", "viral", "post_failed", "token_expiring", "replies_waiting", "weekly_report",
                   "rights_expiring", "published", "worker_error"}
 
 

@@ -2,6 +2,7 @@
 // Mirrors backend/autoshorts/render/captions.py + overlays.py (same canvas size, fonts and timings);
 // the final MP4 is burned by the backend with the same settings on approval.
 import { RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { virtualWords, type Piece } from "../virtualCut";
 
 export type OverlaySpec = {
   duration: number; fps: number; brand: string; caption_style: string; caption_font: string; emphasis: number[];
@@ -76,11 +77,13 @@ export function useVideoTime(video: RefObject<HTMLVideoElement>) {
   return t;
 }
 
-export function OverlayPreview({ spec, words, edits, video, onDragCaption, clock }: {
+export function OverlayPreview({ spec, words: allWords, edits, video, onDragCaption, clock, pieces }: {
   spec: OverlaySpec; words: Word[]; edits: OverlayEdits; video: RefObject<HTMLVideoElement>;
   onDragCaption?: (y: number) => void;
   /** Virtual-cut clock: the hook, progress bar and end card follow the edited timeline, captions follow the footage. */
   clock?: RefObject<{ v: number; dur: number }>;
+  /** The virtual cut. Captions are regrouped around it, exactly as the final render does. */
+  pieces?: Piece[];
 }) {
   const t = useVideoTime(video);
   const tv = clock?.current ? clock.current.v : t;
@@ -102,6 +105,8 @@ export function OverlayPreview({ spec, words, edits, video, onDragCaption, clock
   const brand = s.brand || "#FFD400";
   const ew = edits.caption_edits || {};
   const textOf = (w: Word) => ew[String(w[0])] ?? w[1];
+  const { words, at } = useMemo(() => (pieces ? virtualWords(allWords, pieces) : { words: allWords, at: allWords.map((_, i) => i) }), [allWords, pieces]);
+  const tc = pieces ? tv : t;                  // the clock the caption times are on
   const chunks = useMemo(() => captionChunks(words, st), [words, st]);
   const emph = useMemo(() => new Set(spec.emphasis || []), [spec.emphasis]);
   const d = clock?.current?.dur || spec.duration;
@@ -117,11 +122,11 @@ export function OverlayPreview({ spec, words, edits, video, onDragCaption, clock
   const split = Math.abs(capY - 0.5) < 0.05;
   const inPanel = (spec.panels || []).some(([a, b]) => a <= t && t <= b);
 
-  const ci = chunks.findIndex((c) => c.start - 0.05 <= t && t < c.end);
+  const ci = chunks.findIndex((c) => c.start - 0.05 <= tc && tc < c.end);
   const ch = ci >= 0 ? chunks[ci] : null;
   let active = -1;
-  if (ch) ch.idx.forEach((i) => { if (words[i][2] - 0.04 <= t) active = i; });
-  const age = ch ? t - ch.start : 1;
+  if (ch) ch.idx.forEach((i) => { if (words[i][2] - 0.04 <= tc) active = i; });
+  const age = ch ? tc - ch.start : 1;
   let pop = 1;
   if (st.pop && age < 0.16) { const k = age / 0.16; pop = k < 0.6 ? 0.78 + (1 + st.pop - 0.78) * (k / 0.6) : 1 + st.pop * (1 - (k - 0.6) / 0.4); }
 
@@ -189,7 +194,7 @@ export function OverlayPreview({ spec, words, edits, video, onDragCaption, clock
           style={{ transform: `translateX(-20px) scale(${pop})`, font: `${st.weight} ${st.size * sizeK}px "${st.font}", system-ui`, fontStretch: st.stretch, lineHeight: 1.05,
             ...(st.bg ? { background: "rgba(58,58,58,.85)", borderRadius: 16, padding: "10px 22px" } : {}) }}>
           {ch.idx.map((i) => {
-            const isEmph = emph.has(i);
+            const isEmph = emph.has(at[i]);
             const isActive = i === active;
             let color = "#fff", bg: string | undefined, scaleW = 1;
             if (isEmph) { color = st.hl === "color" ? GREEN : brand; scaleW = st.hl === "emphasis" ? 1.12 : 1.1; }

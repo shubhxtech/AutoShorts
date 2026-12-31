@@ -11,7 +11,7 @@ from sqlmodel import select
 
 from .. import llm, logs, settings
 from ..db import session
-from ..models import Moment, Source, Video
+from ..models import Clip, Job, Moment, Source, Video
 from ..understand.signals import episode_keywords, norm_word
 from . import candidates as cand
 from .prompts import (
@@ -21,6 +21,7 @@ from .prompts import (
     SCORE_SYSTEM,
     SCOUT_SYSTEM,
     Creative,
+    DirectedScore,
     Hook,
     MomentScore,
     Refined,
@@ -30,8 +31,10 @@ from .prompts import (
     score_prompt,
     scout_prompt,
 )
+from .request import ClipRequest, mentions
 
 log = logs.get("miner")
+MIN_RELEVANCE = 6.0         # below this (0-10) a clip isn't really about what you asked for
 
 DEFAULT_WEIGHTS = {"hook": 0.24, "standalone": 0.16, "emotion": 0.12, "surprise": 0.12, "value": 0.12,
                    "payoff": 0.12, "quotable": 0.12}
@@ -56,7 +59,7 @@ def _heuristic_scores(w: cand.Window) -> MomentScore:
         hook=c(3 + 2.2 * f["hook_signal"]), standalone=c(6 - 2 * (f["hook_signal"] < 0)),
         emotion=c(3 + 6 * f["peak"]), surprise=c(3 + 4 * f["mean_intensity"]), value=5,
         payoff=c(4 + 2 * f["ends_clean"] + f["laughs"]), quotable=c(3 + 5 * f["peak"]),
-        best_start=w.s0, best_end=w.s1, hook_style="bold_claim", reason="heuristic score (local LLM unavailable)")
+        best_start=w.s0, best_end=w.s1, hook_style="bold_claim", reason="Picked by simple rules (energy, questions, pauses): the language model wasn't available")
 
 
 def _template_creative(sents: list[dict], w: cand.Window, keywords: list[str]) -> Creative:
@@ -72,54 +75,54 @@ def _template_creative(sents: list[dict], w: cand.Window, keywords: list[str]) -
                     emphasis=top, emoji={}, punchline_line=strongest)
 
 
-def _llm_score(sents, w: cand.Window, title: str, niche: str) -> MomentScore | None:
-    try:
-        res = llm.structured(MomentScore, SCORE_SYSTEM, score_prompt(_lines(sents, w.s0, w.s1, w.start), title, niche),
-                             max_tokens=700, temperature=0.2, model=settings.get("llm_fast_model"))
-    except llm.LLMUnavailable:
-        return None
-    except Exception as exc:
-        log.warning("LLM scoring failed for window %s-%s: %s", w.s0, w.s1, exc)
-        return None
-    return _fit_bounds(res, w, sents)
-
-
-def _score_all(sents, windows: list[cand.Window], title: str, niche: str) -> list[MomentScore | None]:
+def _score_all(sents, windows: list[cand.Window], title: str, niche: str, req: ClipRequest,
+               min_s: float) -> list[MomentScore | None]:
     """Score every candidate in one batched pass (several times faster than one call each)."""
+    schema = DirectedScore if req.topic else MomentScore
+    prompts = [score_prompt(_lines(sents, w.s0, w.s1, w.start), title, niche, req.topic, req.length) for w in windows]
+    kw = {"max_tokens": 700, "temperature": 0.2, "model": settings.get("llm_fast_model")}
     try:
-        results = llm.structured_many(MomentScore, SCORE_SYSTEM,
-                                      [score_prompt(_lines(sents, w.s0, w.s1, w.start), title, niche) for w in windows],
-                                      max_tokens=700, temperature=0.2, model=settings.get("llm_fast_model"))
+        results = llm.structured_many(schema, SCORE_SYSTEM, prompts, **kw)
     except llm.LLMUnavailable:
         return [None] * len(windows)
     except Exception as exc:
         log.warning("batched scoring failed (%s); scoring one by one", exc)
-        return [_llm_score(sents, w, title, niche) for w in windows]
-    return [_fit_bounds(r, w, sents) if r is not None else None for r, w in zip(results, windows)]
+        results = []
+        for w, prompt in zip(windows, prompts):
+            try:
+                results.append(llm.structured(schema, SCORE_SYSTEM, prompt, **kw))
+            except Exception as exc:
+                log.warning("LLM scoring failed for window %s-%s: %s", w.s0, w.s1, exc)
+                results.append(None)
+    return [_fit_bounds(res, w, sents, min_s) if res is not None else None for res, w in zip(results, windows)]
 
 
-def _fit_bounds(res: MomentScore, w: cand.Window, sents) -> MomentScore:
+def _fit_bounds(res: MomentScore, w: cand.Window, sents, min_s: float) -> MomentScore:
     # Keep LLM-proposed bounds only if they're inside the window and still a valid length.
     lo, hi = sorted((res.best_start, res.best_end))
     lo, hi = max(w.s0, lo), min(w.s1, hi)
-    if hi <= lo or sents[hi]["e"] - sents[lo]["s"] < float(settings.get("min_moment_s")) * 0.9:
+    if hi <= lo or sents[hi]["e"] - sents[lo]["s"] < min_s * 0.9:
         lo, hi = w.s0, w.s1
     res.best_start, res.best_end = lo, hi
     return res
 
 
 def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: float,
-               progress: Callable[[float, str], None], window_words: int = 2200) -> list[cand.Window]:
-    """Let the LLM skim the whole episode in overlapping sections and propose story arcs."""
+               progress: Callable[[float, str], None], window_words: int = 2200, req: ClipRequest | None = None,
+               span: tuple[int, int] | None = None, taken: list[cand.Window] = ()) -> list[cand.Window] | None:
+    """Let the LLM skim the whole episode (or the part you asked for) in overlapping sections and propose story arcs.
+    None means it couldn't look at all, which is different from looking and finding nothing."""
+    req = req or ClipRequest()
+    first, last = span or (0, len(sents) - 1)
     sections: list[tuple[int, int]] = []
-    i = 0
-    while i < len(sents):
+    i = first
+    while i <= last:
         n, j = 0, i
-        while j < len(sents) and n < window_words:
+        while j <= last and n < window_words:
             n += len(sents[j]["text"].split())
             j += 1
         sections.append((i, j - 1))
-        if j >= len(sents):
+        if j > last:
             break
         i = max(i + 1, j - max(3, (j - i) // 6))       # ~15% overlap so arcs at boundaries aren't lost
     out: list[cand.Window] = []
@@ -127,21 +130,22 @@ def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: f
     try:
         results = llm.structured_many(
             ScoutResult, SCOUT_SYSTEM,
-            [scout_prompt([(x["i"], x["s"], x["text"]) for x in sents[a:b + 1]], title, niche) for a, b in sections],
+            [scout_prompt([(x["i"], x["s"], x["text"]) for x in sents[a:b + 1]], title, niche, req.topic, req.length,
+                          [(w.s0, w.s1) for w in taken if w.s0 <= b and w.s1 >= a]) for a, b in sections],
             max_tokens=900, temperature=0.3, model=settings.get("llm_fast_model"))
     except Exception as exc:
         log.warning("scout pass failed: %s", exc)
-        results = []
+        return None
     for k, ((a, b), res) in enumerate(zip(sections, results)):
         if res is None:
             log.warning("scout pass failed on section %d", k)
             continue
         for p in res.picks:
             lo, hi = sorted((p.start_line, p.end_line))
-            if not (a <= lo <= b and a <= hi <= b + 8 and hi < len(sents)):
+            if not (a <= lo <= b and a <= hi <= b + 8 and hi <= last):
                 continue
             # Stretch or trim to a valid length on sentence boundaries.
-            while hi + 1 < len(sents) and sents[hi]["e"] - sents[lo]["s"] < min_s:
+            while hi < last and sents[hi]["e"] - sents[lo]["s"] < min_s:
                 hi += 1
             while hi > lo and sents[hi]["e"] - sents[lo]["s"] > max_s * 1.6:
                 hi -= 1
@@ -152,7 +156,7 @@ def _llm_scout(sents: list[dict], title: str, niche: str, min_s: float, max_s: f
             feats["scout_reason"] = p.why[:120]
             out.append(cand.Window(lo, hi, sents[lo]["s"], sents[hi]["e"], score + 3.0, feats))
     log.info("scout proposed %d arcs", len(out))
-    return out
+    return out if any(r is not None for r in results) else None
 
 
 TERMINAL = (".", "?", "!", "…", "।", '."', '?"', '!"')
@@ -180,35 +184,36 @@ def snap_to_sentences(sents: list[dict], lo: int, hi: int) -> tuple[int, int]:
     return lo, hi
 
 
-def _refine_request(sents: list[dict], lo: int, hi: int, title: str) -> tuple[int, int, str]:
-    a, b = max(0, lo - 10), min(len(sents) - 1, hi + 15)
+def _refine_request(sents: list[dict], lo: int, hi: int, title: str, req: ClipRequest,
+                    span: tuple[int, int]) -> tuple[int, int, str]:
+    a, b = max(span[0], lo - 10), min(span[1], hi + 15)
     lines = [(sents[i]["i"], sents[i]["s"] - sents[a]["s"], sents[i]["text"]) for i in range(a, b + 1)]
-    return a, b, refine_prompt(lines, lo, hi, title)
+    return a, b, refine_prompt(lines, lo, hi, title, req.topic, req.length)
 
 
-def _refine_many(sents: list[dict], spans: list[tuple[int, int]], title: str, min_s: float, max_s: float) -> list[dict]:
-    """The editor pass for several candidates in one batch."""
-    reqs = [_refine_request(sents, lo, hi, title) for lo, hi in spans]
+def _refine_many(sents: list[dict], spans: list[tuple[int, int]], title: str, min_s: float, max_s: float,
+                 req: ClipRequest | None = None, within: tuple[int, int] | None = None) -> list[dict]:
+    """The editor pass for several candidates in one batch: widen/tighten boundaries with context, cut tangents,
+    judge if each stands alone. `within` keeps it inside the part of the video you asked for."""
+    within = within or (0, len(sents) - 1)
+    reqs = [_refine_request(sents, lo, hi, title, req or ClipRequest(), within) for lo, hi in spans]
     try:
         results = llm.structured_many(Refined, REFINE_SYSTEM, [r[2] for r in reqs], max_tokens=700, temperature=0.2)
     except Exception as exc:
         log.warning("editor pass failed, keeping the scored bounds: %s", exc)
         results = [None] * len(spans)
-    return [_refine_result(r, sents, lo, hi, a, b, min_s, max_s)
+    return [_refine_result(r, sents, lo, hi, a, b, min_s, max_s, within)
             for r, (lo, hi), (a, b, _) in zip(results, spans, reqs)]
 
 
-def _refine(sents: list[dict], lo: int, hi: int, title: str, min_s: float, max_s: float) -> dict:
-    """The editor pass: widen/tighten boundaries with context, cut tangents, judge if it stands alone."""
-    return _refine_many(sents, [(lo, hi)], title, min_s, max_s)[0]
-
-
-def _refine_result(r, sents, lo: int, hi: int, a: int, b: int, min_s: float, max_s: float) -> dict:
+def _refine_result(r, sents, lo: int, hi: int, a: int, b: int, min_s: float, max_s: float,
+                   within: tuple[int, int]) -> dict:
     if r is None:
         return {"lo": lo, "hi": hi, "drop": [], "structure": "other", "note": "", "ok": True, "sense": True}
     nlo, nhi = sorted((r.start_line, r.end_line))
     nlo, nhi = max(a, nlo), min(b, nhi)
     nlo, nhi = snap_to_sentences(sents, nlo, nhi)
+    nlo, nhi = max(within[0], nlo), min(within[1], nhi)
     drop = sorted({d for d in r.drop_lines if nlo < d < nhi})          # never drop the hook or the payoff
     dur = sum(sents[i]["e"] - sents[i]["s"] for i in range(nlo, nhi + 1) if i not in drop) + 0.3 * (nhi - nlo)
     # Too long even after drops: let the editor's call stand only if it's close; otherwise cut drops back.
@@ -223,43 +228,90 @@ def weighted(scores: MomentScore, weights: dict[str, float]) -> float:
     return round(sum(getattr(scores, k) * v for k, v in weights.items()), 3)
 
 
+def _keep_existing(video_id: int) -> tuple[list[Moment], int]:
+    """Moments that already have clips (or are about to): new ones are added around them. Leftovers of an
+    interrupted run, which have neither, are removed so a retry doesn't find the same clips twice."""
+    with session() as s:
+        moments = s.exec(select(Moment).where(Moment.video_id == video_id)).all()
+        clipped = {c.moment_id for c in s.exec(select(Clip).where(Clip.video_id == video_id)).all()}
+        waiting = {j.payload.get("moment_id") for j in s.exec(select(Job).where(
+            Job.kind == "render_moment", Job.status.in_(("queued", "running")))).all()}
+        keep = [m for m in moments if m.id in clipped | waiting]
+        for m in moments:
+            if m not in keep:
+                s.delete(m)
+        s.commit()
+        for m in keep:
+            s.refresh(m)
+    return keep, 1 + max((int((m.meta or {}).get("batch") or 0) for m in keep), default=-1)
+
+
 def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> list[Moment]:
+    """Find new moments, guided by `video.request` if you asked for something, and never on top of existing clips."""
     timeline = json.loads(Path(video.timeline_path).read_text())
     transcript = json.loads(Path(video.transcript_path).read_text())
     sents = timeline["sentences"]
     if len(sents) < 3:
         return []
-    min_s, max_s = float(settings.get("min_moment_s")), float(settings.get("max_moment_s"))
-    windows = cand.generate(timeline, min_s, max_s)
+    req = ClipRequest.model_validate(video.request or {})
+    min_s, max_s = req.length or (float(settings.get("min_moment_s")), float(settings.get("max_moment_s")))
+    span = _span(sents, req)
+    if span is None:
+        return []
+    existing, batch = _keep_existing(video.id)
+    taken = [cand.Window(*_lines_at(sents, m.start_s, m.end_s), m.start_s, m.end_s) for m in existing]
+
+    def free(w: cand.Window) -> bool:
+        return all(cand.overlap(w, t) <= 0.3 for t in taken)
+
+    windows = [w for w in cand.generate(timeline, min_s, max_s) if w.s0 >= span[0] and w.s1 <= span[1] and free(w)]
     if not windows:
         return []
-    k = int(settings.get("llm_candidates_per_video"))
+    keep_n = req.count or int(settings.get("moments_per_video"))
+    k = max(int(settings.get("llm_candidates_per_video")), keep_n * 3)
     use_llm = llm.available()
-    scouted = _llm_scout(sents, video.title, src.niche, min_s, max_s, progress) if use_llm else []
+    scouted = _llm_scout(sents, video.title, src.niche, min_s, max_s, progress, req=req, span=span, taken=taken) \
+        if use_llm else None
+    could_scout = scouted is not None
+    scouted = [w for w in scouted or [] if free(w)]
+    if req.topic:
+        # Search the exact words too, in case the skim missed a mention. Without the LLM that's all there is.
+        words = req.topic_words()
+        found = [(mentions(words, " ".join(x["text"] for x in sents[w.s0:w.s1 + 1])), w) for w in windows]
+        need = 1 if use_llm else (len(words) + 1) // 2
+        hits = [cand.Window(w.s0, w.s1, w.start, w.end, w.heuristic + 3 * n, w.features) for n, w in found if n >= max(1, need)]
+        windows = hits or ([] if could_scout or not use_llm else windows)
     # LLM-scouted arcs first (they read like an editor's picks), then the best heuristic windows.
-    shortlist = cand.shortlist(scouted, k // 2) if scouted else []
+    shortlist = cand.shortlist(scouted, k if req.topic else k // 2) if scouted else []
     for w in cand.shortlist(windows, k):
         if len(shortlist) >= k:
             break
         if all(cand.overlap(w, c) <= 0.35 for c in shortlist):
             shortlist.append(w)
+    if not shortlist:
+        return []
     heur = sorted(w.heuristic for w in shortlist)
     weights = score_weights()
     keywords = episode_keywords(transcript["words"], 30)
 
     scored: list[tuple[cand.Window, MomentScore, float]] = []
     progress(0.3, f"scoring {len(shortlist)} candidate moments")
-    llm_scores = _score_all(sents, shortlist, video.title, src.niche) if use_llm else [None] * len(shortlist)
+    llm_scores = _score_all(sents, shortlist, video.title, src.niche, req, min_s) if use_llm else [None] * len(shortlist)
     for w, res in zip(shortlist, llm_scores):
         if res is None:
             res = _heuristic_scores(w)
         rank = heur.index(w.heuristic) / max(1, len(heur) - 1)       # 0..1 heuristic percentile
         final = 0.8 * weighted(res, weights) + 0.2 * (rank * 10) if use_llm else weighted(res, weights)
+        if isinstance(res, DirectedScore):
+            if res.relevance < MIN_RELEVANCE:
+                continue                     # good or not, it isn't what you asked for
+            final = 0.6 * final + 0.4 * res.relevance
+        elif req.topic and use_llm:
+            continue                         # the model never judged it, so we can't say it's on topic
         scored.append((w, res, round(final, 3)))
 
     from ..analytics.predictor import predict_moment
 
-    keep_n = int(settings.get("moments_per_video"))
     min_final = float(settings.get("min_final_score"))
     scored.sort(key=lambda t: t[2], reverse=True)
 
@@ -272,7 +324,7 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
         if i not in refined:
             batch = [j for j in range(i, len(scored)) if j not in refined][:4]
             spans = [(scored[j][1].best_start, scored[j][1].best_end) for j in batch]
-            for j, r in zip(batch, _refine_many(sents, spans, video.title, min_s, max_s)):
+            for j, r in zip(batch, _refine_many(sents, spans, video.title, min_s, max_s, req, span)):
                 refined[j] = r
         return refined[i]
 
@@ -295,8 +347,8 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
             if edit_.get("sense"):
                 near_miss.append((final - (2 if weak_hook else 0), w, res, final, edit_))
             continue
-        span = cand.Window(edit_["lo"], edit_["hi"], sents[edit_["lo"]]["s"], sents[edit_["hi"]]["e"])
-        if any(cand.overlap(span, cand.Window(e["lo"], e["hi"], sents[e["lo"]]["s"], sents[e["hi"]]["e"])) > 0.3
+        final_cut = cand.Window(edit_["lo"], edit_["hi"], sents[edit_["lo"]]["s"], sents[edit_["hi"]]["e"])
+        if not free(final_cut) or any(cand.overlap(final_cut, cand.Window(e["lo"], e["hi"], sents[e["lo"]]["s"], sents[e["hi"]]["e"])) > 0.3
                for _, _, _, e in chosen):
             continue
         res.best_start, res.best_end = edit_["lo"], edit_["hi"]
@@ -308,12 +360,12 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
         for _, w, res, final, edit_ in sorted(near_miss, key=lambda x: -x[0]):
             if len(chosen) >= max(2, min(keep_n, 3)):
                 break
-            span = cand.Window(edit_["lo"], edit_["hi"], sents[edit_["lo"]]["s"], sents[edit_["hi"]]["e"])
-            if any(cand.overlap(span, cand.Window(e["lo"], e["hi"], sents[e["lo"]]["s"], sents[e["hi"]]["e"])) > 0.3
+            final_cut = cand.Window(edit_["lo"], edit_["hi"], sents[edit_["lo"]]["s"], sents[edit_["hi"]]["e"])
+            if not free(final_cut) or any(cand.overlap(final_cut, cand.Window(e["lo"], e["hi"], sents[e["lo"]]["s"], sents[e["hi"]]["e"])) > 0.3
                    for _, _, _, e in chosen):
                 continue
             # If too many lines were dropped, fall back to the continuous span.
-            if sents[edit_["hi"]]["e"] - sents[edit_["lo"]]["s"] > max_s * 1.3:
+            if sents[edit_["hi"]]["e"] - sents[edit_["lo"]]["s"] > max_s * (1.1 if req.length else 1.3):
                 lo_, hi_ = edit_["lo"], edit_["hi"]
                 while hi_ > lo_ and sents[hi_]["e"] - sents[lo_]["s"] > max_s:
                     hi_ -= 1
@@ -324,11 +376,6 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
             chosen.append((w, res, final, edit_))
 
     moments: list[Moment] = []
-    with session() as s:
-        for old in s.exec(select(Moment).where(Moment.video_id == video.id, Moment.status == "candidate")).all():
-            s.delete(old)
-        s.commit()
-
     progress(0.85, f"writing hooks and titles for {len(chosen)} clips")
     packs: list = [None] * len(chosen)
     if use_llm and chosen:
@@ -361,13 +408,15 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
             title=creative.title, hooks=[h.model_dump() for h in creative.hooks],
             scores={k: getattr(res, k) for k in DEFAULT_WEIGHTS},
             heuristic_score=round(w.heuristic, 3), llm_score=weighted(res, weights), final_score=final,
-            hook_style=res.hook_style, reason=(edit_.get("note") or res.reason),
+            hook_style=res.hook_style, reason=(res.reason or edit_.get("note") or ""),
             punchline_s=([sents[punch]["s"], sents[punch]["e"]] if punch is not None and punch != lo
                          and punch not in edit_["drop"] and edit_["structure"] != "question_answer" else None),
             emphasis=creative.emphasis, emoji=creative.emoji,
             meta={"youtube_title": creative.youtube_title, "youtube_description": creative.youtube_description,
                   "tags": creative.tags, "instagram_caption": creative.instagram_caption,
-                  "hashtags": creative.hashtags, "drop": drop_ranges, "structure": edit_["structure"]},
+                  "hashtags": creative.hashtags, "drop": drop_ranges, "structure": edit_["structure"],
+                  **({} if use_llm else {"no_llm": True}), **({"batch": batch} if batch else {}),
+                  **({"asked_for": req.topic} if req.topic else {})},
             features=features, status="selected",
         )
         m.predicted_score = predict_moment(m)
@@ -378,6 +427,18 @@ def mine(video: Video, src: Source, progress: Callable[[float, str], None]) -> l
         moments.append(m)
     llm.unload()
     return moments
+
+
+def _span(sents: list[dict], req: ClipRequest) -> tuple[int, int] | None:
+    """First and last sentence of the part of the video to search."""
+    a, b = req.start_s or 0, req.end_s if req.end_s is not None else float("inf")
+    inside = [i for i, x in enumerate(sents) if x["s"] >= a - 0.5 and x["e"] <= b + 0.5]
+    return (inside[0], inside[-1]) if inside else None
+
+
+def _lines_at(sents: list[dict], start: float, end: float) -> tuple[int, int]:
+    inside = [i for i, x in enumerate(sents) if x["e"] > start and x["s"] < end]
+    return (inside[0], inside[-1]) if inside else (0, 0)
 
 
 def _creative_language(video: Video, src: Source) -> str:
@@ -402,7 +463,7 @@ def _clean_creative(c: Creative, words: list[dict], sents: list[dict], lo: int, 
     if not hooks:
         hooks = [Hook(text=sents[lo]["text"][:60], style="bold_claim")]
     c.hooks = hooks[:5]
-    c.hashtags = [re.sub(r"[^\w]", "", h.lstrip("#")) for h in c.hashtags if h.strip("# ")][:15]
+    c.hashtags = [re.sub(r"[^\w\u0900-\u097F]", "", h.lstrip("#")) for h in c.hashtags if h.strip("# ")][:15]
     c.tags = [t.strip() for t in c.tags if t.strip()][:12]
     c.youtube_title = c.youtube_title.strip()[:95]
     return c

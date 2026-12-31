@@ -22,7 +22,7 @@ def engine(monkeypatch):
 
 def test_tools_cover_the_workflow():
     names = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
-    assert {"status", "make_clips", "make_faceless_video", "list_clips", "approve_clips", "reject_clips"} <= names
+    assert {"status", "make_clips", "find_more_clips", "make_faceless_video", "list_clips", "approve_clips", "reject_clips"} <= names
 
 
 def test_status_goes_through_the_api(engine):
