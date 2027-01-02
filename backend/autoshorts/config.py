@@ -41,13 +41,14 @@ class Paths:
         self.proofs = home / "proofs"            # rights documents
         self.music = home / "music"              # licensed background music
         self.fonts = home / "fonts"              # extra caption fonts (.ttf/.otf)
+        self.brand = home / "brand"              # your logo
         self.tmp = home / "tmp"
         self.logs = home / "logs"
         self.secrets = home / "secrets"          # OAuth client files and tokens
 
     def ensure(self) -> Paths:
         for p in (self.home, self.library, self.work, self.clips, self.proofs, self.music,
-                  self.fonts, self.tmp, self.logs, self.secrets):
+                  self.fonts, self.brand, self.tmp, self.logs, self.secrets):
             p.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.secrets, 0o700)

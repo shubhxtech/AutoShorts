@@ -18,7 +18,9 @@ function WingetInstall($id, $name) {
 Step "Checking tools"
 if (-not (Have "python")) { WingetInstall "Python.Python.3.12" "Python 3.12" }
 $pyver = (python -c "import sys; print('%d.%d' % sys.version_info[:2])")
-if ([version]$pyver -lt [version]"3.11") { throw "Python 3.11+ is required (found $pyver)." }
+if ([version]$pyver -lt [version]"3.11" -or [version]$pyver -gt [version]"3.12") {
+  throw "Python 3.11 or 3.12 is required (found $pyver). Install it with: winget install Python.Python.3.12"
+}
 if (-not (Have "node")) { WingetInstall "OpenJS.NodeJS.LTS" "Node.js" }
 if (-not (Have "ffmpeg")) { WingetInstall "Gyan.FFmpeg" "ffmpeg" }
 

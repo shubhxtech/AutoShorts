@@ -5,10 +5,12 @@ import { api, fmt, type Account, type Clip } from "../api";
 import { Platform, RightsBadge, Score, StatusPill, Toggle, useToast } from "./ui";
 import { TranscriptEditor } from "./TranscriptEditor";
 import { VoicePicker } from "./VoicePicker";
-import type { OverlayEdits } from "./OverlayPreview";
+import { LookControls } from "./LookControls";
+import { ScriptSwitch } from "./ScriptSwitch";
+import { STYLES, type OverlayEdits } from "./OverlayPreview";
 import type { VirtualPlayer } from "../hooksVirtual";
 
-const CAPTION_STYLES = ["clean", "bold", "karaoke", "pop", "boxed", "minimal", "chip"];
+const CAPTION_STYLES = Object.keys(STYLES);
 const PRESETS = [
   { id: "clean", label: "Clean (default)" },
   { id: "explainer", label: "Explainer (graphics on top)" },
@@ -25,7 +27,7 @@ const OPENINGS = [
 export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, live, video, vp }: {
   clip: Clip; accounts: Account[]; onChanged: (c: Clip) => void;
   onApprove: (ids: number[], accounts: number[], at?: string) => void; onReject: (ids: number[]) => void;
-  live?: { edits: OverlayEdits; update: (p: OverlayEdits) => void; saving: boolean; live: boolean };
+  live?: { edits: OverlayEdits; update: (p: OverlayEdits) => void; replace: (next: OverlayEdits) => void; flush: () => unknown; saving: boolean; live: boolean };
   video?: React.RefObject<HTMLVideoElement>;
   vp?: VirtualPlayer;
 }) {
@@ -119,7 +121,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         </div>
         <h2 className="mt-3 text-lg font-semibold leading-snug">{clip.moment?.title || clip.hook_text}</h2>
         <div className="mt-1 text-xs text-dim">
-          from <Link className="hover:underline" to={`/videos/${clip.video_id}`}>{clip.video_title}</Link> · {clip.source_name}
+          from <Link className="hover:underline" to={`/videos/${clip.video_id}`}>{clip.video_title}</Link>{clip.source_name !== clip.video_title && ` · ${clip.source_name}`}
         </div>
         {clip.siblings && clip.siblings.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
@@ -149,7 +151,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           <div className="mt-0.5 text-sm">{fmt.label(stats.preset || clip.edit_preset || "clean")} · {clip.caption_style}</div>
           <div className="text-xs text-dim">{stats.framings ?? 0} reframes · {stats.zooms ?? 0} punch-ins · {(stats.cards || []).length} cards</div>
         </div>
-        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">Why this clip:</span> {clip.moment.reason}</p>}
+        {clip.moment?.reason && <p className="col-span-2 rounded-xl bg-raised px-3 py-2.5 text-sm text-dim"><span className="text-ink">What the AI thinks:</span> {clip.moment.reason}</p>}
       </div>
 
       <div className="sticky -top-5 z-10 -mx-5 flex gap-1 border-b border-line bg-surface px-5 pt-1">
@@ -160,6 +162,10 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
           </button>
         ))}
       </div>
+
+      {live?.live && clip.script && (tab === "text" || tab === "words") && (
+        <ScriptSwitch clip={clip} live={live} disabled={rendering} onSwitched={(c) => { setEdits(c.caption_edits || {}); setHook(c.hook_text); onChanged(c); }} />
+      )}
 
       {tab === "text" && <>
       <div>
@@ -187,7 +193,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
         )}
         {clip.moment?.hooks && clip.moment.hooks.length > 1 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {clip.moment.hooks.filter((h) => h.text !== (live?.edits.hook ?? hook)).map((h) => (
+            {clip.moment.hooks.filter((h) => h.text !== (live?.edits.hook ?? hook) && !(live?.edits.caption_script && live.edits.caption_script.id !== "native" && /[\u0900-\u097F]/.test(h.text))).map((h) => (
               <button key={h.text} className="chip hover:text-ink" onClick={() => live?.live ? live.update({ hook: h.text }) : setHook(h.text)} title={h.style}>{h.text}</button>
             ))}
           </div>
@@ -200,18 +206,10 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
             <span className="label !mb-0">Text & captions · instant</span>
             <span className="text-[11px] text-mute">{live.saving ? "saving…" : clip.needs_burn ? "baked in when you approve" : "saved"}</span>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label><span className="label">Caption style</span>
-              <select className="input" value={live.edits.caption_style ?? clip.caption_style} onChange={(e) => live.update({ caption_style: e.target.value })}>
-                {CAPTION_STYLES.map((c) => <option key={c} value={c}>{fmt.label(c)}</option>)}
-              </select></label>
-            <label><span className="label">Caption size</span>
-              <input type="range" min={0.7} max={1.4} step={0.05} className="w-full accent-[var(--brand)]" value={live.edits.caption_scale ?? 1}
-                onChange={(e) => live.update({ caption_scale: Number(e.target.value) })} /></label>
-          </div>
+          <LookControls clip={clip} live={live} onChanged={onChanged} />
           <label className="block"><span className="label flex justify-between"><span>Caption position</span>
-            <button type="button" className="text-[11px] normal-case text-dim hover:text-ink" onClick={() => live.update({ caption_y: null })}>auto (follows face)</button></span>
-            <input type="range" min={0.12} max={0.86} step={0.01} className="w-full accent-[var(--brand)]" value={live.edits.caption_y ?? 0.68}
+            <button type="button" className="text-[11px] normal-case text-dim hover:text-ink" onClick={() => live.update({ caption_y: -1 })}>auto (follows face)</button></span>
+            <input type="range" min={0.12} max={0.86} step={0.01} className="w-full accent-[var(--brand)]" value={(live.edits.caption_y ?? -1) > 0 ? live.edits.caption_y! : 0.68}
               onChange={(e) => live.update({ caption_y: Number(e.target.value) })} />
             <span className="text-[11px] text-mute">Tip: drag the captions up or down on the video.</span></label>
           <label><span className="label">Title at the top</span>
@@ -224,8 +222,6 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
             <Toggle checked={(live.edits.end_card ?? clip.overlay_spec?.end_card) !== false} onChange={(v) => live.update({ end_card: v })} label="End card" />
             <Toggle checked={!live.edits.hide_captions} onChange={(v) => live.update({ hide_captions: !v })} label="Captions" />
           </div>
-          <label className="flex items-center gap-2 text-sm"><span className="label !mb-0">Brand colour</span>
-            <input type="color" className="h-7 w-12 rounded border border-line bg-transparent" value={live.edits.brand ?? clip.overlay_spec?.brand ?? "#FFD400"} onChange={(e) => live.update({ brand: e.target.value })} /></label>
         </div>
       )}
 
@@ -279,7 +275,7 @@ export function ClipEditor({ clip, accounts, onChanged, onApprove, onReject, liv
       </>}
 
       {tab === "words" && (live?.live && vp ? (
-        <TranscriptEditor clip={clip} vp={vp} edits={edits} disabled={rendering}
+        <TranscriptEditor clip={clip} vp={vp} edits={edits} disabled={rendering} script={live.edits.caption_script}
           onEdit={(next) => { setEdits(next); live.update({ caption_edits: next }); }} />
       ) : (
         <div className="rounded-xl border border-line p-3">

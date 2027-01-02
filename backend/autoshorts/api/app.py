@@ -14,6 +14,7 @@ from ..logs import setup_logging
 from ..models import Clip
 from .routes import router
 from .security import SecurityMiddleware, set_cookie, token
+from .styles import router as styles_router
 from .uploads import router as uploads_router
 
 setup_logging("api")
@@ -26,6 +27,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 app.add_middleware(SecurityMiddleware)          # outermost: host check + access token
 app.include_router(router)
 app.include_router(uploads_router)
+app.include_router(styles_router)
 log = logs.get("api")
 
 
@@ -74,6 +76,41 @@ def faceless_media(vid: int, name: str):
     if not _inside(path, root) or path.suffix not in (".png", ".jpg", ".wav") or not path.is_file():
         raise HTTPException(404)
     return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/media/source/{vid}")
+def source_media(vid: int):
+    """The original video, to listen to a passage before clipping it."""
+    from ..db import session
+    from ..models import Video
+
+    with session() as s:
+        v = s.get(Video, vid)
+    if v is None or not v.file_path or not Path(v.file_path).is_file():
+        raise HTTPException(404)
+    return FileResponse(v.file_path)
+
+
+@app.get("/media/brand/{name}")
+def brand_media(name: str):
+    from ..looks import logo_path
+
+    path = logo_path(name)
+    if path is None:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/media/fonts/{name}")
+def font_media(name: str):
+    """The very file the renderer uses, so the preview's captions have the same shape and width."""
+    from ..render.fonts import file_for
+
+    path = file_for(name)
+    if path is None:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="font/otf" if path.suffix == ".otf" else "font/ttf",
+                        headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/media/voice/{name}")

@@ -7,6 +7,7 @@ import re
 from pydantic import BaseModel
 
 from .. import llm, logs
+from .translit import romanise
 
 log = logs.get("script")
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
@@ -21,9 +22,16 @@ SYSTEM = ("You romanise Hindi for social-media captions the way Indian creators 
 
 
 def romanise_words(words: list[dict], batch: int = 60) -> list[dict]:
-    if not any(DEVANAGARI.search(w["w"]) for w in words) or not llm.available():
+    """The language model spells best (English words written in Hindi come back as English). Anything it can't do,
+    or everything if it isn't running, is spelled by rule instead, so no Devanagari is left behind."""
+    if not any(DEVANAGARI.search(w["w"]) for w in words):
         return words
     out = [dict(w) for w in words]
+    for w in out:
+        if DEVANAGARI.search(w["w"]):
+            w["wn"], w["w"] = w["w"], romanise(w["w"])
+    if not llm.available():
+        return out
     for i in range(0, len(words), batch):
         chunk = [w["w"] for w in words[i:i + batch]]
         if not any(DEVANAGARI.search(x) for x in chunk):
@@ -36,11 +44,10 @@ def romanise_words(words: list[dict], batch: int = 60) -> list[dict]:
             log.warning("romanisation failed for a batch: %s", exc)
             continue
         if len(res.words) != len(chunk):
-            log.warning("romanisation returned %d of %d words; keeping Devanagari", len(res.words), len(chunk))
+            log.warning("romanisation returned %d of %d words; spelling them by rule", len(res.words), len(chunk))
             continue
         for k, r in enumerate(res.words):
             r = re.sub(r"^\d+\.\s*", "", r.strip())
-            if r:
-                out[i + k]["wn"] = out[i + k]["w"]
+            if r and DEVANAGARI.search(chunk[k]) and not DEVANAGARI.search(r):
                 out[i + k]["w"] = r
     return out

@@ -1,44 +1,24 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Laugh, Play, Scissors, Search, Sparkles } from "lucide-react";
+import { Play, Sparkles } from "lucide-react";
 import { api, fmt, type Clip, type Video } from "../api";
 import { useApi } from "../hooks";
 import { Card, Empty, Field, Modal, Page, RightsBadge, Score, StatusPill, useToast } from "../components/ui";
 import { EMPTY_REQUEST, RequestFields, fromRequest, toRequest, validRequest, type RequestForm } from "../components/RequestFields";
 import { EpisodeTimeline } from "../components/charts";
-
-type Transcript = { duration: number; sentences: { i: number; s: number; e: number; text: string; energy: number; laughs: number; speaker?: string }[]; energy: number[]; hop: number; laughs: number[] };
+import { TranscriptPicker, type Transcript } from "../components/TranscriptPicker";
 
 export default function VideoDetail() {
   const { id } = useParams();
   const toast = useToast();
   const { data: v, reload } = useApi<Video & { moments: any[] }>(`/videos/${id}`, 5000);
   const { data: clips } = useApi<Clip[]>(`/clips?status=&video_id=${id}`, 6000);
-  const [q, setQ] = useState("");
-  const { data: tr } = useApi<Transcript>(v?.status === "ready" || v?.status === "rendering" ? `/videos/${id}/transcript?q=${encodeURIComponent(q)}` : null);
-  const [sel, setSel] = useState<number[]>([]);
+  const { data: tr } = useApi<Transcript>(v?.status === "ready" || v?.status === "rendering" ? `/videos/${id}/transcript` : null);
   const [remine, setRemine] = useState(false);
   const [more, setMore] = useState(false);
   const [ask, setAsk] = useState<RequestForm>(EMPTY_REQUEST);
   const [lang, setLang] = useState("");
   const [script, setScript] = useState("");
-
-  const range = useMemo(() => {
-    if (!tr || sel.length === 0) return null;
-    const ss = tr.sentences.filter((s) => sel.includes(s.i));
-    return { start: Math.min(...ss.map((s) => s.s)), end: Math.max(...ss.map((s) => s.e)) };
-  }, [sel, tr]);
-
-  async function clipRange() {
-    if (!range) return;
-    try {
-      await api.post("/moments/custom", { video_id: Number(id), start: range.start, end: range.end, hook: "" });
-      toast("ok", "Rendering your hand-picked clip");
-      setSel([]);
-    } catch (e) {
-      toast("err", (e as Error).message);
-    }
-  }
 
   async function find(path: string, body: object, msg: string) {
     if (!validRequest(ask)) { toast("err", "Write times as minutes:seconds, like 12:30"); return; }
@@ -119,34 +99,8 @@ export default function VideoDetail() {
               </ul>
             )}
           </Card>
-          <Card title="Transcript" actions={
-            <div className="relative"><Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
-              <input className="input !w-56 !py-1.5 !pl-8" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>}>
-            {!tr ? <div className="text-sm text-dim">Available after transcription.</div> : (
-              <>
-                <p className="mb-3 text-xs text-mute">Select lines to cut your own clip.</p>
-                <div className="max-h-[560px] space-y-1 overflow-y-auto pr-2">
-                  {tr.sentences.map((s) => {
-                    const on = sel.includes(s.i);
-                    return (
-                      <button key={s.i} onClick={() => setSel(on ? sel.filter((x) => x !== s.i) : [...sel, s.i])}
-                        className={`flex w-full gap-3 rounded-lg px-2 py-1.5 text-left text-sm ${on ? "bg-brand/15" : "hover:bg-hover"}`}>
-                        <span className="tabular w-12 shrink-0 text-xs text-mute">{fmt.dur(s.s)}</span>
-                        <span className="flex-1">{s.text}</span>
-                        {s.laughs > 0 && <Laugh size={14} className="shrink-0 text-warn" aria-label="laughter" />}
-                      </button>
-                    );
-                  })}
-                </div>
-                {range && (
-                  <div className="mt-3 flex items-center justify-between rounded-xl bg-raised px-3 py-2 text-sm">
-                    <span>{fmt.dur(range.start)} – {fmt.dur(range.end)} ({Math.round(range.end - range.start)}s)</span>
-                    <button className="btn-primary !py-1.5" onClick={clipRange} disabled={range.end - range.start < 8}><Scissors size={14} /> Make clip</button>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
+          <TranscriptPicker key={v.id} videoId={v.id} transcript={tr} moments={v.moments || []} onMade={reload}
+            onAsk={v.status === "ready" ? (topic) => { setAsk({ ...EMPTY_REQUEST, topic }); setMore(true); } : undefined} />
         </div>
         <Card title={`Clips (${clips?.length || 0})`}>
           {!clips?.length ? <Empty title="No clips yet" /> : (

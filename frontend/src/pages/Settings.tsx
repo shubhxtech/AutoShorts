@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, Download, Save, Upload } from "lucide-react";
 import { api } from "../api";
 import { useApi } from "../hooks";
@@ -96,11 +97,10 @@ export default function Settings() {
           </div>
         </Card>
 
-        <Card title="Editing">
+        <Card title="Editing" actions={<Link to="/looks" className="text-xs text-dim hover:text-ink">Captions, logo and colours are under Looks →</Link>}>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Edit style"><select className="input" value={s.edit_preset} onChange={str("edit_preset")}>
               {[["auto", "Auto (test styles, learn the best)"], ["clean", "Clean"], ["explainer", "Explainer (graphics on top)"], ["hype", "Hype"], ["minimal", "Minimal"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-            <Field label="Brand colour"><input type="color" className="input !h-10 !p-1" value={s.brand_color} onChange={str("brand_color")} /></Field>
             <Field label="Opening text (hook) style">
               <select className="input" value={s.hook_style || "native"} onChange={str("hook_style")}>
                 <option value="native">Native (platform-style boxes)</option><option value="bold">Bold outline</option>
@@ -108,7 +108,6 @@ export default function Settings() {
               </select></Field>
             <Field label="Hook on screen (s)"><input type="number" step="0.1" className="input" value={s.hook_seconds} onChange={num("hook_seconds")} /></Field>
             <Field label="Cut pauses longer than (s)"><input type="number" step="0.05" className="input" value={s.max_pause_s} onChange={num("max_pause_s")} /></Field>
-            <Field label="Caption font (optional)" hint="PostScript name, e.g. Montserrat-ExtraBold"><input className="input" value={s.caption_font} onChange={str("caption_font")} /></Field>
             <Field label="AI b-roll per clip" hint="Cutaways drawn on this computer for things the speaker describes (~1 min each, once)">
               <select className="input" value={s.ai_broll} onChange={(e) => set("ai_broll", Number(e.target.value))}>
                 <option value={0}>Off</option><option value={1}>1 cutaway</option><option value={2}>2 cutaways</option></select></Field>

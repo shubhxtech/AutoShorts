@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlmodel import select
 
-from . import logs, rights, settings
+from . import captionscript, logs, looks, rights, settings
 from .config import paths
 from .db import save, session
 from .ingest import listing, viral
@@ -323,7 +323,10 @@ def render_moment(ctx: JobContext, p: dict) -> None:
     if moment is None or video is None:
         return
     rights.require(src)
-    specs = plan_variants(moment)
+    if (moment.meta or {}).get("custom") and not moment.meta.get("packaged"):
+        moment = _prepare_picked(moment, video, src, ctx)
+    look_id, look = looks.for_video(video, src)
+    specs = plan_variants(moment, look=look)
     letters = "ABCDEFGH"
     with session() as s:
         existing = s.exec(select(Clip).where(Clip.moment_id == moment.id)).all()
@@ -338,10 +341,12 @@ def render_moment(ctx: JobContext, p: dict) -> None:
         clip.caption_style, clip.length_bucket, clip.opening = spec.caption_style, spec.length, spec.opening
         clip.edit_preset = spec.preset
         clip.start_s, clip.end_s = moment.start_s, moment.end_s
-        clip.meta = {**(moment.meta or {}), "title": moment.title}
+        clip.meta = {**(moment.meta or {}), "title": moment.title, "look": look_id}
         clip.status = "rendering"
         clip = save(clip)
         render_one(clip, moment, video, src, spec, ctx, k / len(specs), (k + 1) / len(specs))
+        if src.caption_script == "english":
+            captionscript.keep_up(clip.id, "english")
     # Update the status only: rendering added cached plans and masters to the row's metadata, and saving
     # this (older) copy of the moment would throw them away.
     with session() as s:
@@ -351,6 +356,22 @@ def render_moment(ctx: JobContext, p: dict) -> None:
             s.add(mm)
             s.commit()
     _finish_video_if_done(video.id)
+
+
+def _prepare_picked(moment: Moment, video: Video, src: Source, ctx: JobContext) -> Moment:
+    """A passage picked from the transcript gets what the miner's clips get: exact word timing, a hook and post text."""
+    from .mining.miner import package
+
+    ctx.progress(0.02, "writing a hook for your clip")
+    wav = paths().work / str(video.id) / "audio16k.wav"
+    if settings.get("forced_alignment") and wav.exists():
+        try:
+            from .understand.align import align_ranges
+
+            align_ranges(wav, Path(video.transcript_path), [(moment.start_s - 3.5, moment.end_s)], video.language)
+        except Exception as exc:
+            log.warning("forced alignment skipped: %s", exc)
+    return package(moment, video, src)
 
 
 def _finish_video_if_done(video_id: int) -> None:
@@ -455,7 +476,9 @@ def burn_clip(ctx: JobContext, p: dict) -> None:
             src = s.get(Source, clip.source_id)
         spec = RenderSpec(hook_text=clip.hook_text, hook_style=clip.hook_style, caption_style=clip.caption_style,
                           preset=clip.edit_preset or "clean", layout=meta.get("layout_override", "auto"))
-        render(video, src, moment, spec, tmp, burn=True, overrides=meta.get("overlay"), quality="final",
+        # The draft's look first, then your edits: a setting changed since then must not change this clip.
+        drawn = {k: v for k, v in (clip.render_stats.get("overlay") or {}).items() if k in looks.KEYS}
+        render(video, src, moment, spec, tmp, burn=True, overrides={**drawn, **(meta.get("overlay") or {})}, quality="final",
                ranges=ranges, progress=lambda f, m="": ctx.progress(f, m))
         tmp.with_suffix(".jpg").unlink(missing_ok=True)
         tmp.with_suffix(".clean.jpg").unlink(missing_ok=True)
@@ -485,10 +508,12 @@ def rerender_clip(ctx: JobContext, p: dict) -> None:
     rights.require(src)
     spec = RenderSpec(hook_text=clip.hook_text, hook_style=clip.hook_style, caption_style=clip.caption_style,
                       preset=clip.edit_preset or "clean", length=clip.length_bucket, opening=clip.opening,
-                      layout=(clip.meta or {}).get("layout_override", "auto"))
+                      layout=(clip.meta or {}).get("layout_override", "auto"),
+                      look=looks.values_for(looks.find((clip.meta or {}).get("look", ""))))
     clip.status = "rendering"
     save(clip)
     render_one(clip, moment, video, src, spec, ctx)
+    captionscript.keep_up(clip.id)
     # Once the video's last re-render finishes, mark it ready again (no notifications or auto-posting:
     # those already happened when it was first made).
     with session() as s:

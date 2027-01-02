@@ -37,20 +37,23 @@ export function fromRequest(r?: ClipRequest): RequestForm {
   return { topic: r?.topic || "", length: r?.min_s && r?.max_s ? `${r.min_s}-${r.max_s}` : "", count: r?.count ? String(r.count) : "", from: clock(r?.start_s), to: clock(r?.end_s) };
 }
 
-export function RequestFields({ value, onChange, duration, autoFocus }: {
+export function RequestFields({ value, onChange, duration, autoFocus, usual }: {
   value: RequestForm; onChange: (f: RequestForm) => void; duration?: number; autoFocus?: boolean;
+  /** The chosen show: what applies when a field is left empty. */
+  usual?: { want?: string; min_s?: number | null; max_s?: number | null; count?: number | null };
 }) {
+  const usualLength = usual?.min_s && usual?.max_s ? `Usual (${usual.min_s}–${usual.max_s} s)` : "Any length";
   const set = (k: keyof RequestForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => onChange({ ...value, [k]: e.target.value });
   const lengths = value.length && !LENGTHS.some(([v]) => v === value.length) ? [...LENGTHS, [value.length, `${value.length.replace("-", "–")} seconds`]] : LENGTHS;
   const counts = value.count && !COUNTS.includes(value.count) ? [...COUNTS, value.count] : COUNTS;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_150px_120px_190px]">
       <label className="col-span-2 md:col-span-1"><span className="label">What should the clips be about?</span>
-        <input className="input" maxLength={300} value={value.topic} onChange={set("topic")} autoFocus={autoFocus} placeholder="Anything good, or e.g. “the story about his first job”" /></label>
+        <input className="input" maxLength={300} value={value.topic} onChange={set("topic")} autoFocus={autoFocus} placeholder={usual?.want ? `As in the brief: ${usual.want}` : "Anything good, or e.g. “the story about his first job”"} /></label>
       <label><span className="label">Clip length</span>
-        <select className="input" value={value.length} onChange={set("length")}>{lengths.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <select className="input" value={value.length} onChange={set("length")}>{lengths.map(([v, l]) => <option key={v} value={v}>{v ? l : usualLength}</option>)}</select></label>
       <label><span className="label">How many</span>
-        <select className="input" value={value.count} onChange={set("count")}><option value="">Auto</option>{counts.map((c) => <option key={c} value={c}>Up to {c}</option>)}</select></label>
+        <select className="input" value={value.count} onChange={set("count")}><option value="">{usual?.count ? `Usual (${usual.count})` : "Auto"}</option>{counts.map((c) => <option key={c} value={c}>Up to {c}</option>)}</select></label>
       <div className="col-span-2 md:col-span-1"><span className="label">Only this part</span>
         <div className="flex items-center gap-1.5">
           <input className={`input ${badTime(value.from) ? "!border-bad" : ""}`} value={value.from} onChange={set("from")} placeholder="0:00" aria-label="From (minutes:seconds)" />

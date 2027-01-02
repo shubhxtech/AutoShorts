@@ -114,7 +114,8 @@ def build_sentences(words: list[dict], max_words: int = 40, pause_s: float = 0.9
         if last or w.get("eos") or SENT_END.search(w["w"]) or gap > pause_s or soft or run >= max_words:
             chunk = words[start:i + 1]
             sentences.append({"s": chunk[0]["s"], "e": chunk[-1]["e"], "w0": start, "w1": i + 1,
-                              "text": " ".join(x["w"] for x in chunk).strip(), "speaker": None})
+                              "text": " ".join(x["w"] for x in chunk).strip(), "speaker": None,
+                              "end": bool(w.get("eos") or SENT_END.search(w["w"]))})
             start = i + 1
     return sentences
 

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from . import text as T
-from .captions import hex_rgba
+from .captions import hex_rgba, ink_on
 from .plan import CardEvent, EmojiPop
 
 W, H = 1080, 1920
@@ -28,7 +28,8 @@ class Overlays:
     def __init__(self, *, hook: str, headline: str, credit: str, credit_link: str, cta: str, brand: str,
                  duration: float, hook_seconds: float, progress_bar: bool, end_card: bool,
                  cards: list[CardEvent], emoji: list[EmojiPop], flashes: list[float], layout_hint: str = "follow",
-                 cta_keyword: str = "", key_words: set[str] | None = None, hook_style: str = "native"):
+                 cta_keyword: str = "", key_words: set[str] | None = None, hook_style: str = "native",
+                 hook_font: str = "", logo: str = "", logo_pos: str = "top-left", logo_scale: float = 1.0):
         self.cta_keyword = cta_keyword.strip()
         self.key_words = {w.lower() for w in (key_words or set())}
         self.hook, self.headline, self.credit, self.link, self.cta = hook, headline, credit, credit_link, cta
@@ -39,6 +40,10 @@ class Overlays:
         self.layout_hint = layout_hint
         font = T.resolve_font("AvenirNext-Heavy", "Arial-Black")
         self.font = font
+        self.hook_font = T.resolve_font(hook_font, "AvenirNext-Heavy", "Arial-Black")         # hook, bold style
+        self.title_font = T.resolve_font(hook_font, "AvenirNext-Bold", self.font)             # hook boxes, headline
+        self.logo_pos = logo_pos
+        self._logo_sprite = load_logo(logo, logo_scale)
         self._sprites: dict = {}
         self.hook_style = hook_style if hook_style in HOOK_STYLES else "native"
         on = bool(hook and hook.strip()) and self.hook_style != "none"
@@ -66,7 +71,7 @@ class Overlays:
         """
         text = text.strip().rstrip(".")
         if self.hook_style == "bold":
-            style = T.TextStyle(font=self.font, size=hook_size(text), stroke=8, shadow=12, line_spacing=1.02)
+            style = T.TextStyle(font=self.hook_font, size=hook_size(text) * NARROW.get(self.hook_font, 1), stroke=8, shadow=12, line_spacing=1.02)
             lines = balanced_lines(text, style, 920, 2)
             while T.measure(max(lines, key=len), style) > 920 and style.size > 48:
                 style.size -= 6
@@ -81,7 +86,7 @@ class Overlays:
             return T.render(rows, style)
         dark = self.hook_style == "dark"
         size = native_hook_size(text)
-        font = T.resolve_font("AvenirNext-Bold", self.font)
+        font = self.title_font
         probe = T.TextStyle(font=font, size=size)
         lines = balanced_lines(text, probe, 880, 3)
         bg = (0, 0, 0, 178) if dark else (255, 255, 255, 255)
@@ -93,7 +98,7 @@ class Overlays:
     def _make_headline(self, text: str) -> np.ndarray:
         """A small persistent title, in the same family as the hook."""
         dark = self.hook_style != "native"
-        font = T.resolve_font("AvenirNext-Bold", self.font)
+        font = self.title_font
         probe = T.TextStyle(font=font, size=40)
         lines = balanced_lines(text, probe, 820, 2)
         bg = (0, 0, 0, 170) if dark else (255, 255, 255, 240)
@@ -112,7 +117,7 @@ class Overlays:
         if self.cta:
             st = T.TextStyle(font=self.font, size=58, background=self.brand, background_pad=(34, 18),
                              background_radius=24)
-            color = (0, 0, 0, 255) if sum(self.brand[:3]) > 500 else (255, 255, 255, 255)
+            color = ink_on(self.brand)
             out.append(T.render([[T.Span(self.cta, color)]], st))
         if self.credit:
             st = T.TextStyle(font=T.resolve_font("AvenirNext-DemiBold", self.font), size=38,
@@ -190,6 +195,8 @@ class Overlays:
             h, w = self._head_sprite.shape[:2]
             T.blend(frame, self._head_sprite, (W - w) // 2, SAFE_TOP + 16, opacity=k)
 
+        self._draw_logo(frame, t)
+
         for e in self.emoji:
             age = t - e.start
             if 0 <= age <= 0.9:
@@ -219,6 +226,22 @@ class Overlays:
             b, g, r = self.brand[2], self.brand[1], self.brand[0]
             frame[0:10, : int(W * frac)] = (b, g, r)
 
+    def _draw_logo(self, frame: np.ndarray, t: float) -> None:
+        """Your logo. At the top it waits for the hook to leave, and sits below the headline if there is one."""
+        spr = self._logo_sprite
+        if spr is None or self.panel_at(t) is not None:
+            return
+        h, w = spr.shape[:2]
+        if self.logo_pos == "bottom-left":
+            T.blend(frame, spr, LOGO_X, SAFE_BOTTOM - h)
+            return
+        hook = self._hook_sprite is not None
+        if hook and t < self.hook_s:
+            return
+        y = SAFE_TOP + 20 + (self._head_sprite.shape[0] if self._head_sprite is not None else 0)
+        x = W - LOGO_X - w if self.logo_pos == "top-right" else LOGO_X
+        T.blend(frame, spr, x, y, opacity=_ease_out((t - self.hook_s) / 0.3) if hook else 1.0)
+
     def _draw_base(self, frame: np.ndarray, t: float, card_y: float) -> None:
         for c in self.cards:
             if c.start <= t <= c.end and not c.panel:
@@ -240,6 +263,33 @@ class Overlays:
 
 HOOK_STYLES = ("native", "bold", "dark", "none")
 HOOK_TOP = 196          # px from the top: just below the platform's top bar, above a framed face
+
+
+NARROW = {"Anton-Regular": 1.25, "BebasNeue-Regular": 1.4, "Bangers-Regular": 1.2}     # tall, thin fonts need a bigger size
+LOGO_X = 48             # px from the side
+LOGO_BOX = (260, 110)   # a logo at scale 1 fits in this
+
+
+def load_logo(name: str, scale: float = 1.0) -> np.ndarray | None:
+    """Your logo, sized to fit LOGO_BOX x scale, as a premultiplied RGBA sprite."""
+    from PIL import Image
+
+    from ..looks import logo_path
+
+    path = logo_path(name) if name else None
+    if path is None:
+        return None
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            scale = max(0.4, min(2.0, scale))
+            k = min(LOGO_BOX[0] * scale / im.width, LOGO_BOX[1] * scale / im.height)
+            im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+            arr = np.asarray(im).astype(np.float32)
+    except OSError:
+        return None
+    arr[..., :3] *= arr[..., 3:4] / 255.0
+    return arr.astype(np.uint8)
 
 
 def native_hook_size(text: str) -> int:

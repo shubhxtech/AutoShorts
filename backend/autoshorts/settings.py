@@ -54,6 +54,11 @@ DEFAULTS: dict[str, Any] = {
     "hook_style": "native",               # native | bold | dark | none (off)
     "brand_color": "#FFD400",
     "caption_font": "",                   # PostScript name or empty for style default
+    "default_look": "auto",               # a look's id (see looks.py), or auto: vary the style and learn the best
+    "brand_logo": "",                     # file name in the brand folder
+    "brand_logo_pos": "top-left",         # top-left | top-right | bottom-left
+    "brand_logo_scale": 1.0,
+    "brand_everywhere": False,            # use your colour and font in every look
     "end_card": True,
     "ai_broll": 1,                        # AI-drawn cutaways per clip (0 = off; each takes ~1 min to draw once)
     "broll_style": "",                    # image style for b-roll (empty = cinematic)

@@ -4,9 +4,9 @@
 
 # AutoShorts
 
-**The open-source OpusClip alternative. Turn long videos into Shorts and Reels, and make faceless videos, with AI that runs entirely on your own computer.**
+**The free, private clip studio for Hindi, Hinglish and English creators.**
 
-No subscriptions. No per-minute credits. No uploads to anyone's cloud. English, Hindi and Hinglish.
+Turn long videos into Shorts and Reels with AI that runs on your own computer. No subscription, no per-minute credits, no uploads to anyone's cloud.
 
 **[⬇ Download for Mac](https://github.com/shubhxtech/AutoShorts/releases/latest)** &nbsp;·&nbsp; **[Run with Docker on Windows or Linux](#quick-start)**
 
@@ -14,16 +14,16 @@ No subscriptions. No per-minute credits. No uploads to anyone's cloud. English, 
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white" />
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" />
   <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black" />
-  <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" />
+  <img alt="Python" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" />
   <a href="https://github.com/shubhxtech/AutoShorts/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/shubhxtech/AutoShorts/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-22C55E" /></a>
   <img alt="Local AI" src="https://img.shields.io/badge/AI-100%25%20local-FF2E63" />
   <a href="https://github.com/shubhxtech/AutoShorts/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/shubhxtech/AutoShorts?style=social" /></a>
 </p>
 
-<img src="docs/assets/demo.gif" width="300" alt="A faceless countdown video made by AutoShorts" />
+<img src="docs/assets/before-after.gif" width="860" alt="A widescreen video next to the vertical clips AutoShorts made from it, captioned in Hindi, Hinglish and English" />
 
-<sub>Made start to finish by AutoShorts on a laptop: script, voice, pictures, edit, captions and music.</sub>
+<sub>One Hindi video in, one clip out, captions in three scripts. A few misheard words were corrected in the editor. Footage: NASA, which doesn't endorse AutoShorts; the voice is one of AutoShorts' own.</sub>
 
 </div>
 
@@ -41,7 +41,10 @@ Drop in a podcast or long video you have the rights to, or paste its link. AutoS
 
 - Finds complete moments (a hook question *and* its full answer), not random 30-second slices
 - Ask for what you want: a topic, a length, how many clips, or only one part of the video
-- English, Hindi (Devanagari) and Hinglish speech and captions
+- Switch a Hindi clip's captions between Devanagari, Hinglish and English in one click
+- Save a brief for each show: what you want, and what to never pick
+- Search the transcript and turn any passage into a clip
+- 15 looks, plus your own logo, colour and font
 - Follows whoever is speaking, with split-screen for two-person shots
 - Animated captions, hook title on frame one, punch-ins on stressed words, jump cuts that remove dead air
 
@@ -89,19 +92,23 @@ Drop in a podcast or long video you have the rights to, or paste its link. AutoS
 | Cost | Monthly plans with minute or credit limits | Free and open source |
 | Privacy | Your videos are uploaded to their servers | Nothing leaves your machine |
 | Faceless videos | Usually a separate paid product | Built in, 7 formats |
-| Hindi captions | Often weak or missing | Native Devanagari and Hinglish |
+| Hindi captions | Varies by tool and plan | Devanagari, Hinglish and English, switchable per clip |
 | Control | Their styles, their limits | Every step is editable, and the code is yours |
 
 ## Screenshots
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/screenshot-review.jpg" alt="Review queue with live caption editing" /><p align="center"><sub>Editor: live text, timeline with captions and cuts, drag-to-trim</sub></p></td>
+<td width="50%"><img src="docs/assets/screenshot-review.jpg" alt="Review queue with live caption editing" /><p align="center"><sub>Editor: switch the caption script, edit text live, drag to trim</sub></p></td>
 <td width="50%"><img src="docs/assets/screenshot-faceless.jpg" alt="Faceless studio format picker" /><p align="center"><sub>Faceless studio: pick a format, give a topic</sub></p></td>
 </tr>
 <tr>
+<td><img src="docs/assets/screenshot-looks.jpg" alt="Gallery of caption looks" /><p align="center"><sub>Looks: pick a style, add your logo, colour and font</sub></p></td>
+<td><img src="docs/assets/screenshot-transcript.jpg" alt="Video page with a searchable transcript" /><p align="center"><sub>Transcript: search it, drag over a passage, clip it</sub></p></td>
+</tr>
+<tr>
 <td><img src="docs/assets/screenshot-storyboard.jpg" alt="Storyboard editor" /><p align="center"><sub>Storyboard: edit lines, redraw single shots</sub></p></td>
-<td><img src="docs/assets/screenshot-today.jpg" alt="Dashboard overview" /><p align="center"><sub>Today: everything that happened, at a glance</sub></p></td>
+<td><img src="docs/assets/screenshot-home.jpg" alt="Home page" /><p align="center"><sub>Home: paste a link, see what needs you</sub></p></td>
 </tr>
 </table>
 
@@ -133,6 +140,8 @@ cd AutoShorts
 make setup && make up
 ```
 
+This needs Python 3.11 or 3.12 and Node 20.
+
 On Linux, also install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`, plus the libraries text rendering needs: `sudo apt install ffmpeg libegl1 libgl1 libfontconfig1`.
 
 **Windows without Docker** (PowerShell, in the repository folder)
@@ -142,7 +151,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 scripts\start_windows.bat
 ```
 
-Then open **http://localhost:3000**. Models download automatically the first time they're needed. The **Today** page lists anything still missing and how to fix it; `autoshorts doctor` prints the same in a terminal. No footage handy? Run `make demo`.
+Then open **http://localhost:3000**. Models download automatically the first time they're needed. The **Home** page lists anything still missing and how to fix it; `autoshorts doctor` prints the same in a terminal. No footage handy? Click **Make clips from the sample** on the Home page.
 
 ### Use it from Claude, Cursor or any MCP client
 
@@ -209,6 +218,9 @@ The dashboard listens on `127.0.0.1` only (in Docker, the port is published to `
 - [x] Mac app download
 - [x] Clips by topic, length and time range
 - [x] Edit by deleting words, SRT and VTT export
+- [x] A saved brief per show, and clips picked from the transcript
+- [x] Looks with your logo, colour and font
+- [x] Captions in Devanagari, Hinglish or English
 - [ ] Windows installer
 - [ ] Square and landscape clips
 - [ ] TikTok publishing

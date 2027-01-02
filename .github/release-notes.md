@@ -1,19 +1,21 @@
-**Easy to start, easy to steer.**
+**Better picks, your own look, and captions in Hindi, Hinglish or English.**
 
 ## New
 
-- **Say which clips you want.** Give a topic, a length, how many, and which part of the video. "Find more clips" searches a video again and keeps what you already have.
-- **Edit by deleting words.** Select words in the transcript, press Delete, and that footage is gone. The preview updates at once.
-- **Drop in a file.** Drag a video onto the dashboard instead of pasting a link.
-- **Download the MP4 and subtitles** (SRT and VTT) in one click, timed to your final cut.
-- **Setup checklist** on the Today page, and `autoshorts doctor`: what's missing and the exact command that fixes it.
+- **Switch caption scripts.** One click moves a Hindi clip's captions between Devanagari, Hinglish and English. Words you correct carry over to the other two.
+- **Looks.** Pick from 15 styles, add your logo, colour and font, and reuse them on every video.
+- **Shows.** Save a brief for each show: what you want in its clips, and what to never pick.
+- **Clip from the transcript.** Search what was said, drag over a passage, and make a clip from it.
+- **Try a sample.** An empty library offers a public-domain NASA interview, so you can see finished clips before using your own video.
+- **A simpler app.** Five sections in the sidebar: Home, Review, Videos, Looks and Publish.
 
 ## Fixed
 
-- Docker: saving any setting could disconnect the language model. Affected installs are repaired on first start.
-- Missing language models and failed videos are now shown, with the reason and a retry, instead of being hidden.
-- Hindi narration keeps its vowel signs, which were being dropped before they reached the voice.
-- A caption edit made while a clip was being exported is no longer left out of the file.
+- Sound could be up to 4 seconds out of sync in clips from some WebM files.
+- New installs failed on Python 3.13, and the newest PyTorch broke the narrator voices. The Mac app now uses Python 3.12 with a version of PyTorch that works.
+- Hindi narrator voices needed a separate program (espeak). It now comes with AutoShorts.
+- Links to Wikimedia videos download.
+- AI pictures no longer come out with garbled writing when the clip is in Hindi.
 
 ## Install
 

@@ -6,7 +6,7 @@ import json
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import cv2
@@ -40,6 +40,7 @@ class RenderSpec:
     layout: str = "auto"          # auto | follow | split | fit
     music_mood: str | None = None
     loop: bool = False
+    look: dict = field(default_factory=dict)      # overlay values of the chosen look (looks.values_for)
 
 
 class FrameReader:
@@ -199,7 +200,7 @@ class Master:
 
 
 def _master_key(moment: Moment, layout: str, a: float, b: float) -> str:
-    return f"{layout}:{round(a, 1)}:{round(b, 1)}:v2"
+    return f"{layout}:{round(a, 1)}:{round(b, 1)}:v3"
 
 
 def ensure_master(video: Video, moment: Moment, layout: str, need: tuple[float, float],
@@ -209,7 +210,7 @@ def ensure_master(video: Video, moment: Moment, layout: str, need: tuple[float, 
 
     for key, m in ((moment.meta or {}).get("masters") or {}).items():
         # (a few frames of tolerance: cut ranges round to the millisecond and can sit just outside)
-        if key.startswith(f"{layout}:") and key.endswith(":v2") and m["span0"] <= need[0] + 0.15 and m["span1"] >= need[1] - 0.15 \
+        if key.startswith(f"{layout}:") and key.endswith(":v3") and m["span0"] <= need[0] + 0.15 and m["span1"] >= need[1] - 0.15 \
                 and Path(m["path"]).exists() and Path(m["audio"]).exists():
             return Master(**m)
     dur = probe(video.file_path).duration or (need[1] + MARGIN)
@@ -421,25 +422,30 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
             target_lufs=float(settings.get("target_lufs")), has_audio=True, src_offset=master.span0,
             voice_chain=False)
 
-    from .burn import merged
+    from .. import looks
+    from .burn import fixed_y, merged
 
-    text = merged({"caption_style": spec.caption_style, "brand": settings.get("brand_color")}, overrides)
-    caps = CaptionTrack(edl.words, text.get("caption_style") or spec.caption_style, text.get("brand") or settings.get("brand_color"),
-                        tl.emphasis, font_override=settings.get("caption_font") or "",
+    look = {**(spec.look or looks.values_for(None)), "caption_style": spec.caption_style}
+    text = merged(look, overrides)
+    caps = CaptionTrack(edl.words, text.get("caption_style") or spec.caption_style, text["brand"],
+                        tl.emphasis, font_override=text.get("caption_font") or "",
                         edits=(text.get("caption_edits") or caption_edits),
-                        size_scale=float(text.get("caption_scale") or 1.0))
+                        size_scale=float(text.get("caption_scale") or 1.0), color=text.get("caption_color") or "",
+                        accent2=text.get("caption_accent2") or "", script=text.get("caption_script"))
     emoji = tl.emoji if text.get("emoji") is not False else []
     over = Overlays(hook=text.get("hook") if text.get("hook") is not None else spec.hook_text,
                     headline=text.get("headline") if text.get("headline") is not None else tl.headline,
                     credit=src.credit_text, credit_link=src.credit_link,
-                    cta=text.get("cta") if text.get("cta") is not None else tl.cta, brand=text.get("brand") or settings.get("brand_color"),
+                    cta=text.get("cta") if text.get("cta") is not None else tl.cta, brand=text["brand"],
                     duration=duration, hook_seconds=hook_s,
-                    progress_bar=bool(text.get("progress_bar", settings.get("progress_bar"))),
+                    progress_bar=bool(text.get("progress_bar")),
                     end_card=bool(text.get("end_card", bool(settings.get("end_card")) and not tl.loop)),
                     cards=tl.cards, emoji=emoji, flashes=tl.flashes,
                     cta_keyword=(src.cta_keyword if getattr(src, "cta_keyword", "") else ""),
                     key_words=set(moment.emphasis or []) | {"quit", "stop", "never", "secret", "truth", "mistake"},
-                    hook_style=text.get("hook_style") or settings.get("hook_style") or "native")
+                    hook_style=text.get("hook_style") or "native", hook_font=text.get("hook_font") or "",
+                    logo=text.get("logo") or "", logo_pos=text.get("logo_pos") or "top-left",
+                    logo_scale=float(text.get("logo_scale") or 1.0))
 
     fps = master.fps
     # full master res so zooms stay sharp (faceless videos are already the output size)
@@ -518,8 +524,8 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
                 target = min(0.79, face_bottom + 0.06)
                 cap_y_smooth = target if cap_y_smooth is None else cap_y_smooth + (target - cap_y_smooth) * 0.15
                 cap_y = cap_y_smooth
-            if text.get("caption_y") is not None:
-                cap_y = float(text["caption_y"])
+            if fixed_y(text) is not None:
+                cap_y = fixed_y(text)
             last_caption_y = cap_y
             if i % 3 == 0:
                 y_track.append([round(t, 2), round(cap_y, 3), layout])
@@ -537,6 +543,8 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
             enc.stdin.write(frame.tobytes())
             if i % 15 == 0:
                 progress(0.5 + 0.49 * i / max(1, n_frames), f"assembling {i}/{n_frames} frames")
+    except BrokenPipeError:
+        raise RuntimeError(f"the encoder stopped at frame {i} of {n_frames}: {enc.stderr.read().decode(errors='ignore')[-800:] or 'no reason given'}") from None
     finally:
         for rd in readers.values():
             rd.close()
@@ -576,14 +584,11 @@ def render(video: Video, src: Source, moment: Moment, spec: RenderSpec, out_path
         "thumb_clean": str(clean_path) if clean_thumb is not None else "", "render_seconds": round(elapsed, 1),
         "caption_y": last_caption_y, "spec": asdict(spec), "burned": burn, "quality": quality,
         "overlay": {
-            "duration": duration, "fps": fps, "brand": settings.get("brand_color"),
-            "caption_style": spec.caption_style, "caption_font": settings.get("caption_font") or "",
+            **look, "duration": duration, "fps": fps,
             "emphasis": sorted(tl.emphasis), "caption_y_track": y_track,
             "hook": spec.hook_text, "hook_seconds": hook_s if spec.hook_text else 0,
-            "hook_style": settings.get("hook_style") or "native",
             "headline": tl.headline, "credit": src.credit_text, "credit_link": src.credit_link,
             "cta": tl.cta, "cta_keyword": getattr(src, "cta_keyword", "") or "",
-            "progress_bar": bool(settings.get("progress_bar")),
             "end_card": bool(settings.get("end_card")) and not tl.loop,
             "emoji": [[e.start, e.emoji] for e in tl.emoji],
             "panels": [[c.start, c.end] for c in tl.cards if c.panel],

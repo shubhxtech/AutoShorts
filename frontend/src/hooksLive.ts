@@ -18,5 +18,7 @@ export function useLiveEdits(clip: Clip | undefined) {
     setEdits(next);
     if (id) schedule(() => api.patch(`/clips/${id}`, { overlay: next, rerender: false }));
   }
-  return { edits, update, saving, flush, live: !!clip?.base_url && !!clip?.overlay_spec };
+  /** Take over what the server just changed (after a caption switch), instead of saving over it. */
+  function replace(next: OverlayEdits) { latest.current = next; setEdits(next); }
+  return { edits, update, replace, saving, flush, live: !!clip?.base_url && !!clip?.overlay_spec };
 }

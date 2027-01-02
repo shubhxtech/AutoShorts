@@ -115,7 +115,22 @@ def qwen_speakers() -> list[str]:
         return DEFAULT_QWEN_SPEAKERS
 
 
+def use_bundled_espeak() -> None:
+    """Hindi voices spell words out with espeak. Use the copy that came with AutoShorts, so nobody has to install one."""
+    try:
+        import espeakng_loader
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+    except ImportError:
+        return
+    if not EspeakWrapper._ESPEAK_LIBRARY:
+        EspeakWrapper.set_library(espeakng_loader.get_library_path())
+        if hasattr(EspeakWrapper, "set_data_path"):
+            EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+
+
 def _model(engine: str):
+    if engine == "kokoro":
+        use_bundled_espeak()
     if _loaded["engine"] == engine:
         return _loaded["model"]
     unload()

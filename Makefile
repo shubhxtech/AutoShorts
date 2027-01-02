@@ -1,11 +1,12 @@
 # AutoShorts – common commands
 PY := backend/.venv/bin/python
 CF := backend/.venv/bin/autoshorts
+PYTHON ?= $(shell command -v python3.12 || command -v python3.11 || command -v python3)
 
 .PHONY: setup up dev web mac demo test clean
 
 setup:            ## create the Python env, install everything, build the dashboard
-	cd backend && (test -d .venv || python3 -m venv .venv) && .venv/bin/pip install -e ".[all,dev]"
+	cd backend && (test -d .venv || "$(PYTHON)" -m venv .venv) && .venv/bin/pip install -e ".[all,dev]"
 	cd frontend && npm install --no-audit --no-fund && npm run build
 
 up: web           ## start dashboard + worker + scheduler on http://localhost:3000

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Clapperboard, MessageSquare, RotateCcw, Wand2, X,
+  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Clapperboard, MessageSquare, Play, RotateCcw, Wand2, X,
 } from "lucide-react";
 import { api, fmt, type Account, type EventItem, type Health, type Post, type Summary, type Video } from "../api";
 import { useApi } from "../hooks";
@@ -29,6 +29,7 @@ export default function Today({ summary }: { summary: Summary | null }) {
   const { data: posts } = useApi<Post[]>("/posts?days=14", 15000);
   const { data: accounts } = useApi<Account[]>("/accounts");
   const { data: ins } = useApi<Insights>("/insights?days=14", 30000);
+  const { data: any, reload: reloadAny } = useApi<Video[]>("/videos?limit=1");
   const s = summary;
   const weekAgo = Date.now() - 7 * 86400000;
   const failed = (stuck || []).filter((v) => v.error && new Date(v.updated_at).getTime() > weekAgo);
@@ -41,13 +42,14 @@ export default function Today({ summary }: { summary: Summary | null }) {
   ].filter(Boolean) as { to: string; icon: typeof Clapperboard; text: string; tone: string }[];
 
   return (
-    <Page title="Today" subtitle={summaryLine(s)}
+    <Page title="Home" subtitle={summaryLine(s)}
       actions={<>
         <Link to="/faceless" className="btn-ghost"><Wand2 size={15} /> Faceless video</Link>
         {s?.review ? <Link to="/review" className="btn-primary"><Clapperboard size={16} /> Review {s.review} <ArrowRight size={14} /></Link> : null}
       </>}>
       <SetupChecklist health={health} />
       <PasteLink onQueued={reload} />
+      {any && !any.length && <TrySample onStarted={() => { reload(); reloadAny(); }} />}
 
       {/* what needs you */}
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -167,6 +169,26 @@ export default function Today({ summary }: { summary: Summary | null }) {
         </Card>
       )}
     </Page>
+  );
+}
+
+/** For the very first visit: see real clips without having to find a video first. */
+function TrySample({ onStarted }: { onStarted: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function start() {
+    setBusy(true);
+    try { await api.post("/sample"); onStarted(); } catch (e) { toast("err", (e as Error).message); setBusy(false); }
+  }
+  return (
+    <div className="card mt-4 flex flex-wrap items-center gap-4 px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">No video at hand? Try a sample.</div>
+        <p className="mt-0.5 text-sm text-dim">A two-minute interview about doing research in zero gravity. You'll get finished clips to look at and edit in a few minutes.</p>
+        <p className="mt-1 text-xs text-mute">Public-domain footage by NASA, from Wikimedia Commons. AutoShorts isn't connected to NASA.</p>
+      </div>
+      <button type="button" className="btn-primary" disabled={busy} onClick={start}><Play size={15} /> {busy ? "Starting…" : "Make clips from the sample"}</button>
+    </div>
   );
 }
 

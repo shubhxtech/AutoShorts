@@ -60,8 +60,12 @@ VOICE_CHAIN = "highpass=f=75,afftdn=nr=8:nf=-38,acompressor=threshold=0.08:ratio
 def master_voice(src: str, a: float, b: float, out_wav: Path, has_audio: bool = True) -> Path:
     """The cleaned voice for source seconds [a, b], computed once per master."""
     if has_audio:
-        ffmpeg("-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", src, "-af",
-               f"aresample=48000,aformat=channel_layouts=stereo,{VOICE_CHAIN}",
+        # In some WebM/MKV files a direct seek lands seconds late in the sound (not in the picture), which would put the
+        # whole clip out of sync. So start reading earlier, then cut at the exact time.
+        run_up = min(a, 30.0)
+        ffmpeg("-ss", f"{a - run_up:.3f}", "-i", src, "-vn", "-af",
+               f"aresample=48000,aformat=channel_layouts=stereo,atrim=start={run_up:.3f}:end={run_up + b - a:.3f},"
+               f"asetpts=PTS-STARTPTS,{VOICE_CHAIN},apad", "-t", f"{b - a:.3f}",
                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav))
     else:
         ffmpeg("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{b - a:.3f}",
@@ -144,8 +148,10 @@ def build(src: str, edl: EDL, out_path: Path, *, sfx_events: list[Sfx], music: P
     else:
         out_label = "[voice]"
 
+    # Never shorter than the picture: some recordings lose their sound before the end, and the encoder would stop there.
+    parts.append(f"{out_label}apad[full]")
     raw = out_path.with_suffix(".raw.wav")
-    ffmpeg(*inputs, "-filter_complex", ";".join(parts), "-map", out_label, "-t", f"{edl.duration:.4f}",
+    ffmpeg(*inputs, "-filter_complex", ";".join(parts), "-map", "[full]", "-t", f"{edl.duration:.4f}",
            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(raw))
 
     # Two-pass EBU R128 normalisation to the platform target.

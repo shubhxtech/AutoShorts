@@ -64,6 +64,7 @@ class Source(SQLModel, table=True):
     max_ingest_per_check: int = 2
     min_duration_s: int = 300            # skip anything shorter (already a short)
     cta_keyword: str = ""                # "Comment KEYWORD" end card + DM funnel (e.g. "LINK")
+    show_id: int | None = None           # the show it belongs to: its brief and look apply
     # Hands-off mode: post the best clips that pass quality checks without waiting for review.
     auto_publish: bool = False
     auto_publish_top: int = 3
@@ -113,6 +114,7 @@ class Video(SQLModel, table=True):
     timeline_path: str = ""
     source_deleted: bool = False
     request: dict = JSONField({})        # what you asked for (mining/request.py): topic, lengths, count, time range
+    look: str = ""                       # a look's id (looks.py), "auto", or "" to follow the show, then your default
 
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -180,6 +182,34 @@ class Clip(SQLModel, table=True):
     reviewed_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class Show(SQLModel, table=True):
+    """A podcast or channel you clip often: its brief and usual choices, filled in for every video."""
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    about: str = ""                      # what it is and who watches
+    want: str = ""                       # what makes a good clip here
+    avoid: str = ""                      # what never to pick
+    niche: str = ""
+    look: str = ""                       # "" = your default look
+    credit_text: str = ""
+    language: str = "auto"
+    caption_script: str = "native"
+    cta_keyword: str = ""
+    min_s: float | None = None
+    max_s: float | None = None
+    count: int | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Look(SQLModel, table=True):
+    """A look you saved. The built-in ones are in looks.py."""
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    preset: str = ""                     # edit style it goes with ("" = whatever suits)
+    style: dict = JSONField({})          # overlay values, see looks.KEYS
+    created_at: datetime = Field(default_factory=utcnow)
 
 
 # ---------------------------------------------------------------- pages and publishing
