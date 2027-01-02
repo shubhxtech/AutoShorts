@@ -277,7 +277,7 @@ HINDI = [[0, "मैंने", 0.0, 0.3, 1], [1, "दस", 0.3, 0.6, 1], [2, "�
 @pytest.fixture
 def hindi(tmp_path, monkeypatch):
     """A Hindi clip, and a language model that translates it."""
-    english = {"मैंने दस लाख रुपये खो दिए।": "I lost 10 lakh rupees.", "फिर सब बदल गया।": "Then everything changed completely.", "एक रात में सब खत्म": "All gone in one night"}
+    english = {**dict.fromkeys(("मैंने दस लाख रुपये खो दिए।", "मैंने 10 लाख रुपये खो दिए।"), "I lost 10 lakh rupees."), "फिर सब बदल गया।": "Then everything changed completely.", "एक रात में सब खत्म": "All gone in one night"}
     asked = []
 
     def answer(schema, system, prompt, **kw):
@@ -441,3 +441,34 @@ def test_downloads_say_what_they_are(monkeypatch, tmp_path):
     with pytest.raises(httpx.ConnectError):
         fn("https://example.org/a.webm", tmp_path, "a", lambda *_: None)
     assert "AutoShorts" in seen["headers"]["User-Agent"]
+
+
+def test_only_pictures_the_image_model_can_draw_are_asked_for():
+    from autoshorts.render.plan import drawable
+    assert drawable("a red planet floating in deep space") and drawable("a café at dusk – warm light")
+    assert not drawable("एक घड़ी जिसके डिस्प्ले पर '26 महीने' लिखा हो")
+
+
+def test_hindi_voices_use_the_speech_library_that_comes_with_the_app():
+    pytest.importorskip("espeakng_loader")
+    wrapper = pytest.importorskip("phonemizer.backend.espeak.wrapper")
+    from autoshorts import voices
+    voices.use_bundled_espeak()
+    assert wrapper.EspeakWrapper._ESPEAK_LIBRARY
+
+
+def test_other_scripts_are_made_from_your_corrections(hindi):
+    c, asked = hindi
+    first = captionscript.make(c, "latin")["words"]
+    c.meta = {**c.meta, "overlay": {"caption_edits": {"0": "हमने", "1": ""}}}
+    save(c)
+    captionscript.switch(c.id, "latin")
+    shown = reload(c).meta["overlay"]["caption_script"]["words"]
+    assert shown["0"] == "hamne" != first["0"] and shown["1"] == ""
+    assert not captionscript.missing(reload(c), "latin")
+    captionscript.switch(c.id, "native")                        # fix one more word: the Roman captions are out of date
+    c = reload(c)
+    assert c.meta["overlay"]["caption_edits"] == {"0": "हमने", "1": ""} and not captionscript.missing(c, "latin")
+    c.meta = {**c.meta, "overlay": {"caption_edits": {"1": ""}}}
+    save(c)
+    assert captionscript.missing(c, "latin")

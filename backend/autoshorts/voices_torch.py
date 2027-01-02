@@ -79,6 +79,9 @@ def _model(engine: str):
 
 
 def _kokoro(text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    from .voices import use_bundled_espeak
+
+    use_bundled_espeak()
     from kokoro import KPipeline
 
     pipes = _model("kokoro")

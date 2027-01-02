@@ -21,7 +21,7 @@ AutoShorts is a local-first video pipeline. A Python engine (FastAPI + SQLite + 
 
 | Layer | Technology |
 |---|---|
-| Engine | Python 3.11+, FastAPI, Uvicorn, SQLModel (SQLAlchemy) on SQLite in WAL mode |
+| Engine | Python 3.11 or 3.12, FastAPI, Uvicorn, SQLModel (SQLAlchemy) on SQLite in WAL mode |
 | Jobs | Custom SQLite-backed queue with heavy/light lanes, a scheduler thread, retries and cancellation |
 | Media | ffmpeg (decode, encode, loudness), OpenCV and NumPy for per-frame compositing |
 | Text | CoreText on macOS, Skia + HarfBuzz elsewhere (correct Devanagari shaping and colour emoji) |

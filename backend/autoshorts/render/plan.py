@@ -42,11 +42,16 @@ PRESETS = {
 FRAMINGS = [1.0, 1.14, 1.0, 1.26]     # wide, medium, wide, close (relative to the auto close-up)
 
 
+def drawable(visual: str) -> bool:
+    """The image model reads only English and can't write: asked for anything else, it draws nonsense letters."""
+    return visual.isascii() or not re.search(r"[^\W\d_a-zA-Z\u00c0-\u024f]", visual)
+
+
 class Card(BaseModel):
     phrase: str = Field(description="exact 1-4 consecutive words from the transcript where the card appears")
     kind: Literal["stat", "title", "list", "question"] = Field(
         default="title", description="stat = big number + label; title = bold headline; list = 2-4 short items; question = thought bubble")
-    text: str = Field(description="main text, max 5 words (for stat: the number, e.g. '#8' or '$12k')")
+    text: str = Field(description="main text, max 5 words (for stat: the number as it was said, e.g. '26', '40%' or '$12k'; '#' only for a rank)")
     label: str = Field(default="", description="for stat: what the number means, max 5 words")
     items: list[str] = Field(default_factory=list, description="for list: 2-4 items, max 4 words each")
     emoji: str = Field(default="", description="optional single emoji")
@@ -54,7 +59,7 @@ class Card(BaseModel):
 
 class Broll(BaseModel):
     phrase: str = Field(description="exact 1-4 consecutive transcript words where the cutaway starts")
-    visual: str = Field(description="what the cutaway shows: an object, place or symbolic scene for what's said. NEVER people or faces (e.g. 'a cricket ball frozen mid-air over a stadium at dusk', not 'a man playing cricket')")
+    visual: str = Field(description="what the cutaway shows: an object, place or symbolic scene for what's said. NEVER people or faces, and nothing with writing or numbers on it. Always described in English, whatever language is spoken (e.g. 'a cricket ball frozen mid-air over a stadium at dusk', not 'a man playing cricket')")
 
 
 class EditPlanModel(BaseModel):
@@ -291,7 +296,7 @@ def schedule(edl: EDL, model: EditPlanModel | None, *, emphasis_words: list[str]
     last_b = -10.0
     for br in (model.broll if model else [])[:2]:
         i = find_phrase(words, br.phrase, after=hook_seconds + 0.5)
-        if i is None:
+        if i is None or not drawable(br.visual):
             continue
         t = words[i].start
         if t - last_b < 6 or t > dur - end_card_s - 2 or any(c.start - 1 <= t <= c.end + 1 for c in tl.cards):

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoShorts: the free, private clip studio</title>
+<meta name="description" content="Turn long videos into Shorts and Reels on your own computer. Captions in Hindi, Hinglish and English. Free and open source.">
+<meta property="og:title" content="AutoShorts: the free, private clip studio">
+<meta property="og:description" content="Long videos in, Shorts and Reels out. Captions in Hindi, Hinglish and English. Runs on your own computer.">
+<meta property="og:image" content="https://shubhxtech.github.io/AutoShorts/assets/before-after.jpg">
+<link rel="icon" href="assets/logo.png">
+<style>
+:root{--bg:#0f0d0c;--card:#1a1716;--line:#302a28;--ink:#f6f1ee;--dim:#b8aaa4;--brand:#ff6a4d;--fill:linear-gradient(95deg,#e0245e,#d9480f)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif}
+main,header,footer{max-width:1080px;margin:0 auto;padding:0 20px}
+header{display:flex;align-items:center;gap:12px;padding-top:22px;font-weight:600}
+header img{width:34px;height:34px}header a{margin-left:auto}
+a{color:var(--brand)}
+h1{font-size:clamp(34px,6vw,58px);line-height:1.08;letter-spacing:-.02em;margin:64px 0 18px;max-width:17ch;text-wrap:balance}
+h2{font-size:28px;line-height:1.2;margin:84px 0 20px}
+.lead{color:var(--dim);font-size:19px;max-width:58ch;margin:0}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin:30px 0 44px}
+.btn{display:inline-block;padding:13px 22px;border-radius:12px;font-weight:600;text-decoration:none;color:var(--ink);border:1px solid var(--line)}
+.btn.main{background:var(--fill);border-color:transparent;color:#fff}
+a:focus-visible,video:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+video,figure img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--line)}
+figure{margin:0}figcaption,.note{color:var(--dim);font-size:14px;margin-top:10px}
+.row{display:grid;grid-template-columns:1fr 1.5fr;gap:32px;align-items:center;margin:44px 0}
+.row h3{font-size:22px;line-height:1.25;margin:0 0 8px}.row p{color:var(--dim);margin:0}
+.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+.steps>div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;min-width:0}
+.steps h3{margin:0 0 8px;font-size:19px}.steps p,.steps li{color:var(--dim)}.steps ol{padding-left:20px;margin:0}
+pre{background:#0a0808;border-radius:10px;padding:14px;overflow:auto;font-size:14px}
+footer{color:var(--dim);font-size:14px;padding-top:72px;padding-bottom:44px}
+@media(max-width:760px){.row,.steps{grid-template-columns:1fr}h1{margin-top:44px}}
+</style>
+</head>
+<body>
+<header><img src="assets/logo.png" alt="">AutoShorts <a href="https://github.com/shubhxtech/AutoShorts">GitHub</a></header>
+<main>
+<h1>Long videos in. Shorts and Reels out.</h1>
+<p class="lead">A free clip studio for Hindi, Hinglish and English creators. The AI runs on your own computer, so your videos aren't uploaded to anyone's cloud and there are no credits to run out of.</p>
+<div class="go">
+<a class="btn main" href="https://github.com/shubhxtech/AutoShorts/releases/latest">Download for Mac</a>
+<a class="btn" href="https://github.com/shubhxtech/AutoShorts#quick-start">Windows and Linux</a>
+</div>
+<figure>
+<video src="assets/before-after.mp4" poster="assets/before-after.jpg" controls autoplay muted loop playsinline aria-label="A widescreen video next to the vertical clips made from it, captioned in Hindi, Hinglish and English"></video>
+<figcaption>One Hindi video, one clip, captions in three scripts. A few misheard words were corrected in the editor. Footage: NASA, which doesn't endorse AutoShorts. The voice is one of AutoShorts' own.</figcaption>
+</figure>
+
+<h2>What you can do</h2>
+<div class="row"><div><h3>Switch the captions: हिन्दी, Hinglish or English</h3><p>Hindi clips change script in one click. Correct a word once and the other scripts follow.</p></div>
+<img src="assets/screenshot-review.jpg" loading="lazy" alt="The editor, with buttons for Hindi, Hinglish and English captions" style="width:100%;border-radius:14px;border:1px solid var(--line)"></div>
+<div class="row"><div><h3>Choose the moments yourself</h3><p>Write down what a show's clips should be about and what to never pick. Or search the transcript, drag over a passage and clip it.</p></div>
+<img src="assets/screenshot-transcript.jpg" loading="lazy" alt="A video page with a searchable transcript" style="width:100%;border-radius:14px;border:1px solid var(--line)"></div>
+<div class="row"><div><h3>Keep your own look</h3><p>Start from 15 styles, then add your logo, colour and font. It costs nothing extra.</p></div>
+<img src="assets/screenshot-looks.jpg" loading="lazy" alt="The gallery of caption looks" style="width:100%;border-radius:14px;border:1px solid var(--line)"></div>
+
+<h2>Get started</h2>
+<div class="steps">
+<div><h3>Mac with Apple silicon</h3><ol><li>Install <a href="https://brew.sh">Homebrew</a>.</li><li><a href="https://github.com/shubhxtech/AutoShorts/releases/latest">Download AutoShorts</a> and drag it to Applications.</li><li>Open it. macOS blocks the first launch because the app isn't signed with a paid Apple certificate: go to System Settings → Privacy &amp; Security and click Open Anyway.</li></ol></div>
+<div><h3>Windows and Linux</h3><p>With Docker installed:</p><pre>git clone https://github.com/shubhxtech/AutoShorts.git
+cd AutoShorts
+docker compose up -d</pre><p>Then open http://localhost:3000.</p></div>
+</div>
+<p class="note">16 GB of memory is recommended, and about 20 GB of disk for the AI models, which download the first time they're needed.</p>
+</main>
+<footer>Open source under the <a href="https://github.com/shubhxtech/AutoShorts/blob/main/LICENSE">MIT license</a>. Use it only on videos you own or have permission to clip.</footer>
+</body>
+</html>

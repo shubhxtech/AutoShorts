@@ -34,7 +34,8 @@ dependencies = [
   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-CoreText>=10; sys_platform == 'darwin'",
-  "torch>=2.2",                 # forced alignment (wav2vec2); voices and images on Windows/Linux
+  # Forced alignment (wav2vec2); voices and images on Windows/Linux. 2.16 dropped torch.jit.script, which the voices need.
+  "torch>=2.2,<2.16",
   "transformers>=4.40",
   # Windows / Linux: Whisper through CTranslate2 (CUDA when present). The LLM runs in Ollama or LM Studio.
   "faster-whisper>=1.1; sys_platform != 'darwin'",
@@ -48,11 +49,16 @@ diarize = ["pyannote.audio>=3.3"]
 faceless = [
   "mlx-audio>=0.6; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "mflux>=0.23; sys_platform == 'darwin' and platform_machine == 'arm64'",
-  "kokoro>=0.9; sys_platform != 'darwin'",
+  "kokoro>=0.9; sys_platform != 'darwin' and python_version < '3.13'",
   "qwen-tts>=0.1; sys_platform != 'darwin'",
   "diffusers>=0.36; sys_platform != 'darwin'",
   "accelerate>=1.0; sys_platform != 'darwin'",
-  "misaki[en]>=0.9",
+  "misaki[en]>=0.9; python_version < '3.13'",
+  # Later versions of misaki refuse Python 3.13, and its [en] extra doesn't install there: name what's needed.
+  "misaki>=0.7.4; python_version >= '3.13'",
+  "num2words>=0.5; python_version >= '3.13'",
+  "phonemizer>=3.3; python_version >= '3.13'",
+  "espeakng-loader>=0.2.4",     # Hindi voices, without installing espeak yourself
   "spacy>=3.8",
 ]
 # Google Drive folders shared by link.

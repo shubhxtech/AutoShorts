@@ -78,6 +78,12 @@ jobs:
           PYTHON="$(which python)" ./macos/build.sh
           hdiutil verify dist/AutoShorts.dmg
           codesign --verify --deep dist/AutoShorts.app
+      # What a new user's first launch does. Building the app says nothing about whether this works.
+      - name: Install the engine the way the Mac app does
+        if: runner.os == 'macOS'
+        run: |
+          bash dist/AutoShorts.app/Contents/Resources/setup.sh dist/AutoShorts.app/Contents/Resources/backend "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/venv/bin/python" -c "import autoshorts.api.app, mlx_audio, misaki, espeakng_loader"
 
   docker:
     name: Docker image
